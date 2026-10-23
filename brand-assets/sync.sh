@@ -22,10 +22,21 @@ if copy_if_exists icon_foreground.png "$RES/drawable-nodpi/ic_launcher_foregroun
   cat > "$RES/drawable/ic_launcher_foreground.xml" <<'EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <bitmap xmlns:android="http://schemas.android.com/apk/res/android"
-    android:gravity="center"
+    android:gravity="fill"
     android:src="@drawable/ic_launcher_foreground_src" />
 EOF
   echo "  → ic_launcher_foreground.xml updated to use PNG"
+fi
+
+# Themed icons (Android 13+) tint this silhouette; the "tv" letters are cut out of it.
+if copy_if_exists icon_monochrome.png "$RES/drawable-nodpi/ic_launcher_monochrome_src.png"; then
+  cat > "$RES/drawable/ic_launcher_monochrome.xml" <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:gravity="fill"
+    android:src="@drawable/ic_launcher_monochrome_src" />
+EOF
+  echo "  → ic_launcher_monochrome.xml updated to use PNG"
 fi
 
 if copy_if_exists icon_background.png "$RES/drawable-nodpi/ic_launcher_background_src.png"; then

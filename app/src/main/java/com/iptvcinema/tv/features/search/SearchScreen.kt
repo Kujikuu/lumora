@@ -53,6 +53,7 @@ import com.iptvcinema.tv.core.navigation.NavItem
 import com.iptvcinema.tv.core.navigation.rememberCatalogStateCallbacks
 import com.iptvcinema.tv.core.navigation.rememberScreenFocusState
 import com.iptvcinema.tv.core.util.isolateDirection
+import com.iptvcinema.tv.core.util.rememberIsTouchDevice
 import com.iptvcinema.tv.features.browse.ImmersiveBrowse
 import com.iptvcinema.tv.features.browse.openBrowseCard
 import com.iptvcinema.tv.features.browse.rememberImmersiveBrowseState
@@ -61,6 +62,8 @@ import kotlinx.coroutines.launch
 
 /** The keyboard and query take more of the top area than a spotlight does. */
 private const val SEARCH_TOP_WEIGHT = 0.62f
+/** Phones type with their own keyboard, so only the search box needs room up top. */
+private const val PHONE_SEARCH_TOP_WEIGHT = 0.3f
 private const val RESTORE_FALLBACK_MS = 1_000L
 
 /**
@@ -101,6 +104,7 @@ fun SearchScreen(
     val restoreIntoRails = remember { focusState.sectionId.isNotBlank() }
     var keyboardUsed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val isTouchDevice = rememberIsTouchDevice()
 
     fun focusKeyboard() {
         scope.launch { focusState.restoreFocus(keyboardFocus) }
@@ -147,7 +151,7 @@ fun SearchScreen(
             state = browse,
             sections = uiState.sections,
             isReady = restoreIntoRails && !keyboardUsed && uiState.sections.any { it.id == focusState.sectionId },
-            spotlightWeight = SEARCH_TOP_WEIGHT,
+            spotlightWeight = if (isTouchDevice) PHONE_SEARCH_TOP_WEIGHT else SEARCH_TOP_WEIGHT,
             onUpFromFirstRail = ::focusKeyboard,
             onCardClick = { section, card ->
                 if (card.contentType == BrowseCardTypes.SEARCH_TERM) {
@@ -168,34 +172,45 @@ fun SearchScreen(
                         .padding(start = shellHeroContentStart(), bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(0.62f),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SearchQueryField(
+                    if (isTouchDevice) {
+                        PhoneSearchField(
                             query = uiState.query,
                             hint = stringResource(R.string.search_hint),
-                            modifier = Modifier.weight(1f, fill = false),
+                            autoFocus = !restoreIntoRails,
+                            onQueryChange = { text -> type { viewModel.updateQuery(text) } },
+                            onVoiceSearch = if (voiceAvailable) ::startVoiceSearch else null,
+                            modifier = Modifier.fillMaxWidth(0.62f),
                         )
-                        if (uiState.isSearching) CinemaSpinner(size = 24.dp, strokeWidth = 3.dp)
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(0.62f),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SearchQueryField(
+                                query = uiState.query,
+                                hint = stringResource(R.string.search_hint),
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (uiState.isSearching) CinemaSpinner(size = 24.dp, strokeWidth = 3.dp)
+                        }
+                        SearchKeyboard(
+                            layout = keyboardLayout,
+                            onLayoutToggle = {
+                                keyboardLayout = when (keyboardLayout) {
+                                    SearchKeyboardLayout.English -> SearchKeyboardLayout.Arabic
+                                    SearchKeyboardLayout.Arabic -> SearchKeyboardLayout.English
+                                }
+                            },
+                            onDeviceKeyboard = {},
+                            showDeviceKeyboard = false,
+                            onKeyPress = { key -> type { viewModel.appendToQuery(key) } },
+                            onBackspace = { type(viewModel::deleteLastCharacter) },
+                            onClear = { type(viewModel::clearSearch) },
+                            firstKeyFocusRequester = keyboardFocus,
+                            onVoiceSearch = if (voiceAvailable) ::startVoiceSearch else null,
+                        )
                     }
-                    SearchKeyboard(
-                        layout = keyboardLayout,
-                        onLayoutToggle = {
-                            keyboardLayout = when (keyboardLayout) {
-                                SearchKeyboardLayout.English -> SearchKeyboardLayout.Arabic
-                                SearchKeyboardLayout.Arabic -> SearchKeyboardLayout.English
-                            }
-                        },
-                        onDeviceKeyboard = {},
-                        showDeviceKeyboard = false,
-                        onKeyPress = { key -> type { viewModel.appendToQuery(key) } },
-                        onBackspace = { type(viewModel::deleteLastCharacter) },
-                        onClear = { type(viewModel::clearSearch) },
-                        firstKeyFocusRequester = keyboardFocus,
-                        onVoiceSearch = if (voiceAvailable) ::startVoiceSearch else null,
-                    )
                 }
             },
             overlay = {

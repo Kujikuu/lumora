@@ -14,6 +14,7 @@
     <string name="nav_search">بحث</string>
     <string name="nav_settings">الإعدادات</string>
     <string name="nav_profile">الملف الشخصي</string>
+    <string name="nav_menu">القائمة</string>
     <string name="nav_profile_guest">ضيف</string>
     <string name="nav_switch_profile">تبديل الملف الشخصي</string>
 
@@ -85,6 +86,7 @@
     <string name="activation_expires_in">ينتهي خلال %1$s</string>
     <string name="activation_approved_button">وافقت عليه</string>
     <string name="activation_new_code_button">رمز جديد</string>
+    <string name="activation_open_link_button">سجّل الدخول من هذا الهاتف</string>
     <string name="activation_no_account_hint">ليس لديك حساب؟ يمكنك إنشاء حساب من الصفحة نفسها.</string>
     <string name="activation_status_waiting">بانتظار الموافقة من هاتفك…</string>
     <string name="activation_status_not_approved">لم تتم الموافقة بعد. وافق على الرمز من هاتفك ثم حاول مجددًا.</string>

@@ -48,6 +48,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -74,6 +76,7 @@ import kotlinx.coroutines.delay
 
 private const val WelcomePageCount = 4
 private const val WelcomeNavCooldownMs = 320L
+private val WelcomeSwipeThreshold = 48.dp
 private val WelcomeMarginStart = 64.dp
 private val WelcomeTitleWidth = 520.dp
 
@@ -118,6 +121,21 @@ fun WelcomeScreen(
                         Key.DirectionUp -> navigatePage(-1)
                         else -> false
                     }
+                }
+                // Touch: swipe up for the next page, down for the previous, like the remote.
+                .pointerInput(Unit) {
+                    var dragY = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { dragY = 0f },
+                        onVerticalDrag = { _, delta -> dragY += delta },
+                        onDragEnd = {
+                            val threshold = WelcomeSwipeThreshold.toPx()
+                            when {
+                                dragY <= -threshold -> navigatePage(+1)
+                                dragY >= threshold -> navigatePage(-1)
+                            }
+                        },
+                    )
                 },
         ) {
             AnimatedContent(

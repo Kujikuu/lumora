@@ -60,6 +60,8 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <!-- Phones and tablets: shows the app icon in the regular app drawer. -->
+                <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
             <!-- Watch Next cards on the home screen open lumora://play?type=…&id=… -->
             <intent-filter>

@@ -36,6 +36,8 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.iptvcinema.tv.R
+import com.iptvcinema.tv.core.util.rememberIsTouchDevice
+import androidx.compose.ui.platform.LocalUriHandler
 import com.iptvcinema.tv.core.datastore.StartupDestination
 import com.iptvcinema.tv.core.design.components.CinemaButton
 import com.iptvcinema.tv.core.design.components.CinemaButtonVariant
@@ -137,6 +139,8 @@ private fun ActivationBody(
     val ready = uiState as? ActivationUiState.Ready
     val primaryFocus = remember { FocusRequester() }
     val isReady = ready != null
+    val isTouchDevice = rememberIsTouchDevice()
+    val uriHandler = LocalUriHandler.current
 
     // Buttons are disabled while loading, and a disabled button cannot take focus, so
     // focus is requested once the code is actually on screen.
@@ -183,6 +187,15 @@ private fun ActivationBody(
                     ready?.let { CountdownRow(it) }
                     StatusLine(uiState = uiState)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // On a phone the viewer is already holding the device the QR points
+                        // to, so open the sign-in page in the browser instead.
+                        if (isTouchDevice && ready != null) {
+                            CinemaButton(
+                                text = stringResource(R.string.activation_open_link_button),
+                                variant = CinemaButtonVariant.PrimaryAccent,
+                                onClick = { runCatching { uriHandler.openUri(ready.qrUrl) } },
+                            )
+                        }
                         CinemaButton(
                             text = stringResource(R.string.activation_approved_button),
                             variant = CinemaButtonVariant.PrimaryAccent,

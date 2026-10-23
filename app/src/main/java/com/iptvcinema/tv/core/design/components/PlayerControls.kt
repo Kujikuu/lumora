@@ -2,6 +2,8 @@ package com.iptvcinema.tv.core.design.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,6 +53,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -313,10 +316,28 @@ private fun PlayerScrubber(
             color = if (scrubbing) CinemaColors.AccentSoft else CinemaColors.White,
             bold = true,
         )
+        // Touch: tap or drag along the track moves the same preview marker the D-pad does,
+        // and the seek commits once the finger stops.
+        fun previewAt(x: Float, width: Int) {
+            if (width <= 0) return
+            onInteraction()
+            val fromStart = (x / width).coerceIn(0f, 1f)
+            val along = if (isRtl) 1f - fromStart else fromStart
+            previewMs = (durationMs * along).toLong()
+        }
         Box(
             modifier = Modifier
                 .weight(1f)
                 .height(20.dp)
+                .pointerInput(durationMs, isRtl) {
+                    detectTapGestures { offset -> previewAt(offset.x, size.width) }
+                }
+                .pointerInput(durationMs, isRtl) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset -> previewAt(offset.x, size.width) },
+                        onHorizontalDrag = { change, _ -> previewAt(change.position.x, size.width) },
+                    )
+                }
                 .drawBehind {
                     val trackHeight = if (focused) 7.dp.toPx() else 5.dp.toPx()
                     val top = (size.height - trackHeight) / 2f

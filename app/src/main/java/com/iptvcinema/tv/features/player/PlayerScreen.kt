@@ -71,9 +71,13 @@ import com.iptvcinema.tv.core.navigation.AppRoute
 import com.iptvcinema.tv.core.navigation.rememberScreenFocusState
 import com.iptvcinema.tv.core.player.PlayerCommand
 import com.iptvcinema.tv.core.player.PlaybackTuning
+import com.iptvcinema.tv.core.util.rememberIsTouchDevice
 import kotlinx.coroutines.delay
 
 private const val OVERLAY_HIDE_DELAY_MS = 5_000L
+/** The middle third of the picture, as fractions of its width and height. */
+private const val CENTER_TAP_START = 1f / 3f
+private const val CENTER_TAP_END = 2f / 3f
 
 @Composable
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -297,6 +301,7 @@ fun PlayerScreen(
     val channelLogoUrl = if (playerState.isLive) playbackRequest?.posterUrl else null
     val layoutDirection = LocalLayoutDirection.current
     val activity = LocalActivity.current
+    val isTouchDevice = rememberIsTouchDevice()
     val sidebarSlideOffset = if (layoutDirection == LayoutDirection.Rtl) {
         { fullWidth: Int -> -fullWidth }
     } else {
@@ -313,7 +318,8 @@ fun PlayerScreen(
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         onDispose {
-            if (window != null) {
+            // Phones stay full screen everywhere (PhoneCanvas), so only TVs restore the bars.
+            if (window != null && !isTouchDevice) {
                 WindowCompat.setDecorFitsSystemWindows(window, true)
                 WindowInsetsControllerCompat(window, window.decorView)
                     .show(WindowInsetsCompat.Type.systemBars())
@@ -351,9 +357,17 @@ fun PlayerScreen(
             AndroidView(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectTapGestures {
-                            if (!trackPickerOpen && !optionsOpen && !pickerOpen) {
+                    .pointerInput(controlsVisible, isTouchDevice) {
+                        detectTapGestures { offset ->
+                            if (trackPickerOpen || optionsOpen || pickerOpen) return@detectTapGestures
+                            // Phones: with the controls up, a tap on the middle of the picture
+                            // plays or pauses, like other phone players; elsewhere it hides them.
+                            val inCenter = offset.x in size.width * CENTER_TAP_START..size.width * CENTER_TAP_END &&
+                                offset.y in size.height * CENTER_TAP_START..size.height * CENTER_TAP_END
+                            if (isTouchDevice && controlsVisible && inCenter) {
+                                viewModel.onCommand(PlayerCommand.PlayPause)
+                                revealOverlay()
+                            } else {
                                 toggleOverlay()
                             }
                         }

@@ -7,6 +7,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -97,6 +100,7 @@ import com.iptvcinema.tv.core.util.rememberPrototypeFeedback
 import kotlinx.coroutines.delay
 
 private const val OVERLAY_HIDE_DELAY_MS = 4_000L
+private val ChannelSwipeThreshold = 56.dp
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -453,7 +457,9 @@ fun LiveTvScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .focusRequester(videoSurfaceFocus)
-                        .focusable(),
+                        .focusable()
+                        // Touch has no OK key; a tap on the picture brings the controls back.
+                        .pointerInput(Unit) { detectTapGestures { revealOverlays() } },
                 )
             }
         }
@@ -535,6 +541,22 @@ private fun LiveChannelStrip(
                     }
                     else -> false
                 }
+            }
+            // Touch: a swipe across the strip zaps like the remote's Left/Right.
+            .pointerInput(canGoPrevious, canGoNext) {
+                var dragX = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { dragX = 0f },
+                    onHorizontalDrag = { _, delta -> dragX += delta },
+                    onDragEnd = {
+                        onInteraction()
+                        val threshold = ChannelSwipeThreshold.toPx()
+                        when {
+                            dragX <= -threshold && canGoNext -> onNextChannel()
+                            dragX >= threshold && canGoPrevious -> onPreviousChannel()
+                        }
+                    },
+                )
             },
         // Channels with an archive open their details page, where past programmes can be replayed.
         onClick = if (channel.hasCatchup) onOpenCatchup else onInteraction,

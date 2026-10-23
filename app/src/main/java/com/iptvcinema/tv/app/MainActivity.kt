@@ -18,6 +18,7 @@ import com.iptvcinema.tv.core.platform.AppLocaleHelper
 import com.iptvcinema.tv.core.player.PlayerCommand
 import com.iptvcinema.tv.core.player.PlayerManager
 import com.iptvcinema.tv.core.tvhome.PendingDeepLinkStore
+import com.iptvcinema.tv.core.util.PhoneCanvas
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -95,6 +96,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun IptvCinemaAppContent() {
     CinemaTheme {
-        AppNavGraph()
+        PhoneCanvas {
+            AppNavGraph()
+        }
     }
 }

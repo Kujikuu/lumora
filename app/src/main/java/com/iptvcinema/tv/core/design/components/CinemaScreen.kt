@@ -1,5 +1,9 @@
 package com.iptvcinema.tv.core.design.components
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import com.iptvcinema.tv.core.util.rememberIsTouchDevice
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -121,6 +125,7 @@ fun CinemaNavRail(
     onNavHandoffStart: () -> Unit = {},
     onRailFocusExit: () -> Unit = {},
     onExitRight: (() -> Unit)? = null,
+    onLogoClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val layoutExpanded by remember(expanded) {
@@ -180,7 +185,7 @@ fun CinemaNavRail(
         horizontalAlignment = Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        RailLogo(showFull = layoutExpanded, expansion = expansion)
+        RailLogo(showFull = layoutExpanded, expansion = expansion, onClick = onLogoClick)
 
         // Tighter than before so the Settings row fits a 540dp-tall screen.
         Spacer(Modifier.height(12.dp))
@@ -254,11 +259,19 @@ private fun GraphicsLayerScope.applyLabelReveal(progress: Float, isRtl: Boolean)
 }
 
 @Composable
-private fun RailLogo(showFull: Boolean, expansion: State<Float>) {
+private fun RailLogo(showFull: Boolean, expansion: State<Float>, onClick: (() -> Unit)?) {
+    val menuLabel = stringResource(R.string.nav_menu)
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp),
+            .height(48.dp)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(onClickLabel = menuLabel, onClick = onClick)
+                } else {
+                    Modifier
+                },
+            ),
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(
@@ -452,6 +465,7 @@ fun CinemaScreen(
     content: @Composable () -> Unit,
 ) {
     val showRail = showTopNav && selectedNavItem != null && onNavigate != null
+    val isTouchDevice = rememberIsTouchDevice()
     var railExpanded by remember { mutableStateOf(false) }
     var suppressRailExpansion by remember { mutableStateOf(false) }
     val expansion = animateFloatAsState(
@@ -469,6 +483,9 @@ fun CinemaScreen(
         suppressRailExpansion = true
         railExpanded = false
     }
+
+    // Touch never focuses the rail, so the logo opens it as a menu and Back closes it.
+    BackHandler(enabled = isTouchDevice && railExpanded) { railExpanded = false }
 
     Box(
         modifier = modifier
@@ -492,6 +509,13 @@ fun CinemaScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(1f)
+                    .then(
+                        if (isTouchDevice && railExpanded) {
+                            Modifier.pointerInput(Unit) { detectTapGestures { railExpanded = false } }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .drawBehind {
                         val alpha = ScrimMaxAlpha * expansion.value
                         if (alpha > 0f) drawRect(CinemaColors.Background.copy(alpha = alpha))
@@ -512,6 +536,11 @@ fun CinemaScreen(
                 onNavHandoffStart = { suppressRailExpansion = true },
                 onRailFocusExit = { suppressRailExpansion = false },
                 onExitRight = onRailExitRight,
+                onLogoClick = if (isTouchDevice) {
+                    { railExpanded = !railExpanded }
+                } else {
+                    null
+                },
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .zIndex(2f),
