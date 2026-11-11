@@ -93,6 +93,10 @@ internal object PlayerScrubLogic {
         return base * multiplier
     }
 
+    /** Share of the timeline already downloaded, drawn as the grey bar behind the playhead. */
+    fun bufferedFraction(bufferedMs: Long, durationMs: Long): Float =
+        if (durationMs > 0L) (bufferedMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+
     fun target(currentMs: Long, deltaMs: Long, durationMs: Long): Long =
         (currentMs + deltaMs).coerceIn(0L, durationMs.coerceAtLeast(0L))
 
@@ -127,6 +131,7 @@ fun PlayerOverlay(
     onSeekTo: (Long) -> Unit,
     onInteraction: () -> Unit,
     modifier: Modifier = Modifier,
+    bufferedPositionMs: Long = 0L,
     qualityLabel: String? = null,
     resumeHint: String? = null,
     channelLogoUrl: String? = null,
@@ -166,6 +171,7 @@ fun PlayerOverlay(
                 } else if (durationMs > 0L) {
                     PlayerScrubber(
                         positionMs = positionMs,
+                        bufferedPositionMs = bufferedPositionMs,
                         durationMs = durationMs,
                         onSeekTo = onSeekTo,
                         onInteraction = onInteraction,
@@ -265,6 +271,7 @@ private fun PlayerInfoHeader(
 @Composable
 private fun PlayerScrubber(
     positionMs: Long,
+    bufferedPositionMs: Long,
     durationMs: Long,
     onSeekTo: (Long) -> Unit,
     onInteraction: () -> Unit,
@@ -286,6 +293,7 @@ private fun PlayerScrubber(
 
     val shownMs = previewMs ?: positionMs
     val fraction = if (durationMs > 0L) (shownMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    val bufferedFraction = PlayerScrubLogic.bufferedFraction(bufferedPositionMs, durationMs)
     val scrubbing = previewMs != null
     val seekLabel = stringResource(R.string.player_seek_hint)
 
@@ -347,6 +355,14 @@ private fun PlayerScrubber(
                         color = CinemaColors.White.copy(alpha = 0.25f),
                         topLeft = Offset(0f, top),
                         size = Size(size.width, trackHeight),
+                        cornerRadius = radius,
+                    )
+                    // Downloaded-ahead part of the timeline, like YouTube's grey bar.
+                    val bufferedWidth = size.width * bufferedFraction
+                    drawRoundRect(
+                        color = CinemaColors.White.copy(alpha = 0.5f),
+                        topLeft = Offset(if (rtl) size.width - bufferedWidth else 0f, top),
+                        size = Size(bufferedWidth, trackHeight),
                         cornerRadius = radius,
                     )
                     val fillWidth = size.width * fraction

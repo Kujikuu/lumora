@@ -49,6 +49,7 @@ data class PlayerUiState(
     val isReconnecting: Boolean = false,
     val playbackEnded: Boolean = false,
     val positionMs: Long = 0L,
+    val bufferedPositionMs: Long = 0L,
     val durationMs: Long? = null,
     val errorMessage: String? = null,
     val errorCode: String? = null,

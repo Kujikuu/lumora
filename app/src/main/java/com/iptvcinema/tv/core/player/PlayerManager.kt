@@ -269,9 +269,14 @@ class PlayerManager @Inject constructor(
             // Size wins over time, so a high-bitrate stream stops buffering at the byte cap.
             .setTargetBufferBytes(PlaybackTuning.targetBufferBytes(Runtime.getRuntime().maxMemory()))
             .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(PlaybackTuning.BACK_BUFFER_MS, /* retainBackBufferFromKeyframe = */ true)
             .build()
+        // Extension renderers (FFmpeg) come after the device decoders. The codec selector
+        // hides the device decoders for surround formats, so FFmpeg decodes those.
         val renderersFactory = DefaultRenderersFactory(context)
             .setEnableDecoderFallback(true)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .setMediaCodecSelector(SoftwareAudioDecoding.codecSelector)
         return ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
             .build()
@@ -522,6 +527,7 @@ class PlayerManager @Inject constructor(
         _state.update {
             it.copy(
                 positionMs = exoPlayer.currentPosition,
+                bufferedPositionMs = exoPlayer.bufferedPosition,
                 durationMs = if (it.isLive) null else exoPlayer.duration.takeIf { d -> d > 0 && d != C.TIME_UNSET },
             )
         }

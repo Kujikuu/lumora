@@ -436,6 +436,7 @@ fun PlayerScreen(
                     isLive = playerState.isLive,
                     isPlaying = playerState.isPlaying,
                     positionMs = playerState.positionMs,
+                    bufferedPositionMs = playerState.bufferedPositionMs,
                     durationMs = durationMs ?: 0L,
                     qualityLabel = playerState.qualityLabel,
                     resumeHint = resumeHint,

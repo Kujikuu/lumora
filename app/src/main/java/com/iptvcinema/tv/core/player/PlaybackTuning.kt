@@ -5,16 +5,23 @@ package com.iptvcinema.tv.core.player
  * start-up speed and rebuffer behavior can be tuned without touching player code.
  */
 object PlaybackTuning {
-    const val MIN_BUFFER_MS = 20_000
-    const val MAX_BUFFER_MS = 50_000
+    // YouTube-style loading: keep downloading ahead for up to 5 minutes, without the
+    // stop/start gaps a low min buffer causes. In practice the byte cap below is what stops
+    // the loader first, so a high-bitrate stream simply buffers fewer minutes.
+    const val MIN_BUFFER_MS = 300_000
+    const val MAX_BUFFER_MS = 300_000
     const val BUFFER_FOR_PLAYBACK_MS = 1_000
     const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 2_500
 
-    // ExoPlayer keeps buffered media on the Java heap. Low-end TVs cap the heap at 128 MB,
-    // and buffering a high-bitrate live channel by time alone ran it out of memory within
-    // minutes. The buffer is capped in bytes relative to the heap instead.
+    /** The last seconds stay in memory, so a short rewind plays at once without reloading. */
+    const val BACK_BUFFER_MS = 30_000
+
+    // ExoPlayer keeps buffered media on the Java heap. Buffering a high-bitrate live channel
+    // by time alone ran a small heap out of memory within minutes, so the buffer is capped
+    // in bytes relative to the heap. The app asks for a large heap (512 MB on the Haier TV),
+    // which leaves room for about 100 MB of buffer.
     const val MIN_TARGET_BUFFER_BYTES = 16 * 1024 * 1024
-    const val MAX_TARGET_BUFFER_BYTES = 64 * 1024 * 1024
+    const val MAX_TARGET_BUFFER_BYTES = 128 * 1024 * 1024
     private const val HEAP_FRACTION_FOR_BUFFER = 5
 
     fun targetBufferBytes(maxHeapBytes: Long): Int =
