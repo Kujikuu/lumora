@@ -11,7 +11,15 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
 import com.iptvcinema.tv.core.network.StreamingDownloader
+import com.iptvcinema.tv.core.network.MaybeGzip
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.json.DecodeSequenceMode
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeToSequence
+import okhttp3.ResponseBody
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -31,6 +39,7 @@ class XtreamRepository @Inject constructor(
     private val retrofitFactory: XtreamRetrofitFactory,
     private val localCredentialsStore: LocalCredentialsStore,
     private val streamingDownloader: StreamingDownloader,
+    private val json: Json,
 ) {
     private val serverZones = ConcurrentHashMap<String, ZoneId>()
 
@@ -77,13 +86,13 @@ class XtreamRepository @Inject constructor(
     suspend fun fetchLiveStreams(
         credentials: XtreamCredentials,
         validators: HttpValidators = HttpValidators(),
-    ): ConditionalFetchResult<List<XtreamLiveStreamDto>> = withApi(credentials) {
+    ): ConditionalFetchResult<File> = withApi(credentials) {
         it.getLiveStreams(
             credentials.username,
             credentials.password,
             ifNoneMatch = validators.etag,
             ifModifiedSince = validators.lastModified,
-        ).toConditionalResult(validators)
+        ).toConditionalFile(validators)
     }
 
     suspend fun fetchVodCategories(
@@ -101,13 +110,13 @@ class XtreamRepository @Inject constructor(
     suspend fun fetchVodStreams(
         credentials: XtreamCredentials,
         validators: HttpValidators = HttpValidators(),
-    ): ConditionalFetchResult<List<XtreamVodStreamDto>> = withApi(credentials) {
+    ): ConditionalFetchResult<File> = withApi(credentials) {
         it.getVodStreams(
             credentials.username,
             credentials.password,
             ifNoneMatch = validators.etag,
             ifModifiedSince = validators.lastModified,
-        ).toConditionalResult(validators)
+        ).toConditionalFile(validators)
     }
 
     suspend fun fetchSeriesCategories(
@@ -125,13 +134,32 @@ class XtreamRepository @Inject constructor(
     suspend fun fetchSeries(
         credentials: XtreamCredentials,
         validators: HttpValidators = HttpValidators(),
-    ): ConditionalFetchResult<List<XtreamSeriesDto>> = withApi(credentials) {
+    ): ConditionalFetchResult<File> = withApi(credentials) {
         it.getSeries(
             credentials.username,
             credentials.password,
             ifNoneMatch = validators.etag,
             ifModifiedSince = validators.lastModified,
-        ).toConditionalResult(validators)
+        ).toConditionalFile(validators)
+    }
+
+    /**
+     * Decodes a downloaded JSON array one item at a time and deletes the file afterwards, so the
+     * full response and the full list of DTOs never sit in memory. [block] must consume the
+     * sequence before it returns.
+     */
+    suspend fun <T, R> readJsonArray(
+        file: File,
+        deserializer: DeserializationStrategy<T>,
+        block: (Sequence<T>) -> R,
+    ): R = withContext(Dispatchers.IO) {
+        try {
+            MaybeGzip.open(file).use { input ->
+                block(json.decodeToSequence(input, deserializer, DecodeSequenceMode.ARRAY_WRAPPED))
+            }
+        } finally {
+            file.delete()
+        }
     }
 
     suspend fun fetchSeriesInfo(credentials: XtreamCredentials, seriesId: String): XtreamSeriesInfoResponse =
@@ -199,6 +227,17 @@ class XtreamRepository @Inject constructor(
         is IOException -> true
         is HttpException -> error.code() == 408 || error.code() == 429 || error.code() >= 500
         else -> false
+    }
+
+    /** Large catalog lists go to a temp file the caller must delete (see [readJsonArray]). */
+    private suspend fun Response<ResponseBody>.toConditionalFile(
+        previous: HttpValidators,
+    ): ConditionalFetchResult<File> = when (val result = toConditionalResult(previous)) {
+        is ConditionalFetchResult.Modified -> ConditionalFetchResult.Modified(
+            streamingDownloader.saveBody(result.body),
+            result.validators,
+        )
+        is ConditionalFetchResult.NotModified -> result
     }
 
     private fun <T> Response<T>.toConditionalResult(

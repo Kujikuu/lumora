@@ -1,5 +1,6 @@
 package com.iptvcinema.tv.core.xtream
 
+import java.io.File
 import com.iptvcinema.tv.core.catalog.CatalogChangeSummary
 import com.iptvcinema.tv.core.catalog.CatalogFingerprint
 import com.iptvcinema.tv.core.catalog.CatalogSyncResource
@@ -139,6 +140,11 @@ class XtreamSyncRepository @Inject constructor(
         }
         appendProgress(XtreamSyncStep.AUTHENTICATING, message = "Authenticated")
 
+        // The three large lists are downloaded to temp files; whatever is left is deleted below.
+        val tempFiles = mutableListOf<File>()
+        fun ConditionalFetchResult<File>.tracked(): ConditionalFetchResult<File> = also {
+            if (it is ConditionalFetchResult.Modified) tempFiles += it.body
+        }
         return try {
             val previousMetadata = catalogDaoFacade.syncMetadata.getBySource(sourceId).associateBy { it.resourceKey }
             val requestMetadata = if (useConditionalRequests) previousMetadata else emptyMap()
@@ -149,7 +155,7 @@ class XtreamSyncRepository @Inject constructor(
             val liveStreamResponse = xtreamRepository.fetchLiveStreams(
                 credentials,
                 requestMetadata.validators(CatalogSyncResource.XTREAM_LIVE_STREAMS),
-            )
+            ).tracked()
             val vodCategoryResponse = xtreamRepository.fetchVodCategories(
                 credentials,
                 requestMetadata.validators(CatalogSyncResource.XTREAM_VOD_CATEGORIES),
@@ -157,7 +163,7 @@ class XtreamSyncRepository @Inject constructor(
             val vodStreamResponse = xtreamRepository.fetchVodStreams(
                 credentials,
                 requestMetadata.validators(CatalogSyncResource.XTREAM_VOD_STREAMS),
-            )
+            ).tracked()
             val seriesCategoryResponse = xtreamRepository.fetchSeriesCategories(
                 credentials,
                 requestMetadata.validators(CatalogSyncResource.XTREAM_SERIES_CATEGORIES),
@@ -165,7 +171,7 @@ class XtreamSyncRepository @Inject constructor(
             val seriesResponse = xtreamRepository.fetchSeries(
                 credentials,
                 requestMetadata.validators(CatalogSyncResource.XTREAM_SERIES),
-            )
+            ).tracked()
 
             val liveCategories = prepareCategories(
                 sourceId,
@@ -178,13 +184,12 @@ class XtreamSyncRepository @Inject constructor(
             val liveCategoryNames = liveCategories.effective.associate { it.id to it.name }
 
             val liveChannels = when (liveStreamResponse) {
-                is ConditionalFetchResult.Modified -> XtreamNormalizer.normalizeLiveStreams(
-                    sourceId,
-                    credentials,
-                    serverUrl,
+                is ConditionalFetchResult.Modified -> xtreamRepository.readJsonArray(
                     liveStreamResponse.body,
-                    liveCategoryNames,
-                )
+                    XtreamLiveStreamDto.serializer(),
+                ) { dtos ->
+                    XtreamNormalizer.normalizeLiveStreams(sourceId, credentials, serverUrl, dtos, liveCategoryNames)
+                }
                 is ConditionalFetchResult.NotModified -> null
             }
             val preparedLive = prepareEntities(
@@ -210,13 +215,12 @@ class XtreamSyncRepository @Inject constructor(
             val vodCategoryNames = vodCategories.effective.associate { it.id to it.name }
 
             val movies = when (vodStreamResponse) {
-                is ConditionalFetchResult.Modified -> XtreamNormalizer.normalizeVodStreams(
-                    sourceId,
-                    credentials,
-                    serverUrl,
+                is ConditionalFetchResult.Modified -> xtreamRepository.readJsonArray(
                     vodStreamResponse.body,
-                    vodCategoryNames,
-                )
+                    XtreamVodStreamDto.serializer(),
+                ) { dtos ->
+                    XtreamNormalizer.normalizeVodStreams(sourceId, credentials, serverUrl, dtos, vodCategoryNames)
+                }
                 is ConditionalFetchResult.NotModified -> null
             }
             val preparedMovies = prepareEntities(
@@ -242,11 +246,10 @@ class XtreamSyncRepository @Inject constructor(
             val seriesCategoryNames = seriesCategories.effective.associate { it.id to it.name }
 
             val seriesItems = when (seriesResponse) {
-                is ConditionalFetchResult.Modified -> XtreamNormalizer.normalizeSeries(
-                    sourceId,
+                is ConditionalFetchResult.Modified -> xtreamRepository.readJsonArray(
                     seriesResponse.body,
-                    seriesCategoryNames,
-                )
+                    XtreamSeriesDto.serializer(),
+                ) { dtos -> XtreamNormalizer.normalizeSeries(sourceId, dtos, seriesCategoryNames) }
                 is ConditionalFetchResult.NotModified -> null
             }
             val preparedSeries = prepareEntities(
@@ -338,6 +341,8 @@ class XtreamSyncRepository @Inject constructor(
             val message = error.message ?: "Sync failed"
             markFailure(sourceId, message, SourceStatus.FAILED)
             XtreamSyncResult.Failed(message, retryable = xtreamRepository.isRetryable(error))
+        } finally {
+            tempFiles.forEach { it.delete() }
         }
     }
 

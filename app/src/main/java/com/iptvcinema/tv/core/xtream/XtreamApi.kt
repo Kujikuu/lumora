@@ -24,6 +24,7 @@ interface XtreamApi {
     ): Response<List<XtreamCategoryDto>>
 
     @GET("player_api.php")
+    @Streaming
     suspend fun getLiveStreams(
         @Query("username") username: String,
         @Query("password") password: String,
@@ -31,7 +32,7 @@ interface XtreamApi {
         @Query("category_id") categoryId: String? = null,
         @Header("If-None-Match") ifNoneMatch: String? = null,
         @Header("If-Modified-Since") ifModifiedSince: String? = null,
-    ): Response<List<XtreamLiveStreamDto>>
+    ): Response<ResponseBody>
 
     @GET("player_api.php")
     suspend fun getVodCategories(
@@ -43,6 +44,7 @@ interface XtreamApi {
     ): Response<List<XtreamCategoryDto>>
 
     @GET("player_api.php")
+    @Streaming
     suspend fun getVodStreams(
         @Query("username") username: String,
         @Query("password") password: String,
@@ -50,7 +52,7 @@ interface XtreamApi {
         @Query("category_id") categoryId: String? = null,
         @Header("If-None-Match") ifNoneMatch: String? = null,
         @Header("If-Modified-Since") ifModifiedSince: String? = null,
-    ): Response<List<XtreamVodStreamDto>>
+    ): Response<ResponseBody>
 
     @GET("player_api.php")
     suspend fun getSeriesCategories(
@@ -62,6 +64,7 @@ interface XtreamApi {
     ): Response<List<XtreamCategoryDto>>
 
     @GET("player_api.php")
+    @Streaming
     suspend fun getSeries(
         @Query("username") username: String,
         @Query("password") password: String,
@@ -69,7 +72,7 @@ interface XtreamApi {
         @Query("category_id") categoryId: String? = null,
         @Header("If-None-Match") ifNoneMatch: String? = null,
         @Header("If-Modified-Since") ifModifiedSince: String? = null,
-    ): Response<List<XtreamSeriesDto>>
+    ): Response<ResponseBody>
 
     @GET("player_api.php")
     suspend fun getSeriesInfo(

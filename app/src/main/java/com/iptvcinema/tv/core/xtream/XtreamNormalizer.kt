@@ -47,8 +47,17 @@ object XtreamNormalizer {
         serverUrl: String,
         dtos: List<XtreamLiveStreamDto>,
         categoryNames: Map<String, String>,
-    ): List<LocalChannelEntity> = dtos.mapIndexedNotNull { index, dto ->
-        val streamId = dto.streamId.asIdString() ?: return@mapIndexedNotNull null
+    ): List<LocalChannelEntity> = normalizeLiveStreams(sourceId, credentials, serverUrl, dtos.asSequence(), categoryNames)
+
+    /** Same as the list version, for a lazily decoded response (one DTO in memory at a time). */
+    fun normalizeLiveStreams(
+        sourceId: String,
+        credentials: XtreamCredentials,
+        serverUrl: String,
+        dtos: Sequence<XtreamLiveStreamDto>,
+        categoryNames: Map<String, String>,
+    ): List<LocalChannelEntity> = dtos.mapIndexedNotNullTo(ArrayList()) { index, dto ->
+        val streamId = dto.streamId.asIdString() ?: return@mapIndexedNotNullTo null
         val categoryId = dto.categoryId.asIdString()
             ?.let { namespacedCategoryId(CatalogContentType.LIVE, it) }
         val name = dto.name?.trim().orEmpty().ifBlank { "Channel $streamId" }
@@ -107,8 +116,17 @@ object XtreamNormalizer {
         serverUrl: String,
         dtos: List<XtreamVodStreamDto>,
         categoryNames: Map<String, String>,
-    ): List<LocalMovieEntity> = dtos.mapIndexedNotNull { index, dto ->
-        val streamId = dto.streamId.asIdString() ?: return@mapIndexedNotNull null
+    ): List<LocalMovieEntity> = normalizeVodStreams(sourceId, credentials, serverUrl, dtos.asSequence(), categoryNames)
+
+    /** Same as the list version, for a lazily decoded response (one DTO in memory at a time). */
+    fun normalizeVodStreams(
+        sourceId: String,
+        credentials: XtreamCredentials,
+        serverUrl: String,
+        dtos: Sequence<XtreamVodStreamDto>,
+        categoryNames: Map<String, String>,
+    ): List<LocalMovieEntity> = dtos.mapIndexedNotNullTo(ArrayList()) { index, dto ->
+        val streamId = dto.streamId.asIdString() ?: return@mapIndexedNotNullTo null
         val categoryId = dto.categoryId.asIdString()
             ?.let { namespacedCategoryId(CatalogContentType.VOD, it) }
         val extension = dto.containerExtension?.trim().orEmpty().ifBlank { "mp4" }
@@ -164,8 +182,15 @@ object XtreamNormalizer {
         sourceId: String,
         dtos: List<XtreamSeriesDto>,
         categoryNames: Map<String, String>,
-    ): List<LocalSeriesEntity> = dtos.mapIndexedNotNull { index, dto ->
-        val seriesId = dto.seriesId.asIdString() ?: return@mapIndexedNotNull null
+    ): List<LocalSeriesEntity> = normalizeSeries(sourceId, dtos.asSequence(), categoryNames)
+
+    /** Same as the list version, for a lazily decoded response. */
+    fun normalizeSeries(
+        sourceId: String,
+        dtos: Sequence<XtreamSeriesDto>,
+        categoryNames: Map<String, String>,
+    ): List<LocalSeriesEntity> = dtos.mapIndexedNotNullTo(ArrayList()) { index, dto ->
+        val seriesId = dto.seriesId.asIdString() ?: return@mapIndexedNotNullTo null
         val categoryId = dto.categoryId.asIdString()
             ?.let { namespacedCategoryId(CatalogContentType.SERIES, it) }
         LocalSeriesEntity(

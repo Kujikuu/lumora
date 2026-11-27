@@ -2,6 +2,8 @@ package com.iptvcinema.tv.core.xtream
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -204,11 +206,15 @@ fun JsonElement?.asBooleanOrFalse(): Boolean = when (this) {
     else -> false
 }
 
+/**
+ * A single string, or the first non-blank string of an array. Panels send `backdrop_path` as
+ * `["http://..."]` far more often than as a plain string.
+ */
 fun JsonElement?.firstStringOrNull(): String? = when (this) {
-    null -> null
-    is JsonPrimitive -> contentOrNull
+    null, is JsonNull -> null
+    is JsonPrimitive -> contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+    is JsonArray -> firstNotNullOfOrNull { it.firstStringOrNull() }
     is JsonObject -> null
-    else -> null
 }
 
 fun XtreamUserInfoDto.isAuthenticated(): Boolean {
