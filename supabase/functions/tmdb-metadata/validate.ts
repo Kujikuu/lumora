@@ -5,6 +5,8 @@ export type Language = "ar" | "en";
 export interface RequestItem {
   kind: MediaKind;
   title: string;
+  // Another name for the same title, such as the Arabic half of "Qafla / قفلة".
+  altTitle: string | null;
   year: number | null;
   tmdbId: number | null;
 }
@@ -45,7 +47,15 @@ function validateItem(raw: unknown, index: number): RequestItem | string {
   if (year === undefined) return `items[${index}].year must be an integer between ${MIN_YEAR} and ${MAX_YEAR}`;
   const tmdbId = optionalInt(raw.tmdbId, 1, 2_147_483_647);
   if (tmdbId === undefined) return `items[${index}].tmdbId must be a positive integer`;
-  return { kind: raw.kind, title, year, tmdbId };
+  let altTitle: string | null = null;
+  if (raw.altTitle !== undefined && raw.altTitle !== null) {
+    if (typeof raw.altTitle !== "string") return `items[${index}].altTitle must be a string`;
+    altTitle = raw.altTitle.trim() || null;
+    if (altTitle && altTitle.length > MAX_TITLE_LENGTH) {
+      return `items[${index}].altTitle must be at most ${MAX_TITLE_LENGTH} characters`;
+    }
+  }
+  return { kind: raw.kind, title, altTitle, year, tmdbId };
 }
 
 // Unknown extra keys are ignored. Everything we read is checked strictly.

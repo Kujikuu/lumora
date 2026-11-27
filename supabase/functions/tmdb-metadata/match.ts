@@ -119,8 +119,10 @@ export function tmdbMatchKey(kind: MediaKind, tmdbId: number): string {
   return `tmdb:${kind}:${tmdbId}`;
 }
 
+// The "q2" prefix versions the search rules: misses cached before Arabic titles were searched
+// in Arabic (and before altTitle) are simply never read again, so they get a fresh lookup.
 export function queryMatchKey(kind: MediaKind, title: string, year?: number | null): string {
-  return `q:${normalizeTitle(title)}|${year ?? ""}|${kind}`;
+  return `q2:${normalizeTitle(title)}|${year ?? ""}|${kind}`;
 }
 
 export function matchKeyFor(item: { kind: MediaKind; title: string; year?: number | null; tmdbId?: number | null }): string {

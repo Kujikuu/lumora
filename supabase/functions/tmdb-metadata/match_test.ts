@@ -75,8 +75,8 @@ Deno.test("normalizeTitle strips accents, punctuation and case", () => {
 });
 
 Deno.test("match keys", () => {
-  assertEquals(matchKeyFor({ kind: "movie", title: "Inception!", year: 2010 }), "q:inception|2010|movie");
-  assertEquals(matchKeyFor({ kind: "tv", title: "Dark", year: null }), "q:dark||tv");
+  assertEquals(matchKeyFor({ kind: "movie", title: "Inception!", year: 2010 }), "q2:inception|2010|movie");
+  assertEquals(matchKeyFor({ kind: "tv", title: "Dark", year: null }), "q2:dark||tv");
   assertEquals(matchKeyFor({ kind: "tv", title: "Dark", tmdbId: 70523 }), "tmdb:tv:70523");
 });
 

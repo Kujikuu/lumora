@@ -19,16 +19,36 @@ interface Found {
   confidence: number;
 }
 
-async function findBySearch(client: TmdbClient, item: RequestItem, language: Language): Promise<Found | null> {
-  const query = { kind: item.kind, title: item.title, year: item.year };
-  const withYear = await client.search(item.kind, item.title, item.year, language);
-  let best = pickBestMatch(query, withYear);
+const ARABIC_SCRIPT = /[\u0600-\u06FF]/;
+
+// An Arabic name only matches TMDB's Arabic title, so search in Arabic for it; the details
+// are still fetched in the requested language.
+export function searchLanguageFor(title: string, requested: Language): Language {
+  return ARABIC_SCRIPT.test(title) ? "ar" : requested;
+}
+
+async function searchOne(
+  client: TmdbClient,
+  kind: RequestItem["kind"],
+  title: string,
+  year: number | null,
+  requested: Language,
+): Promise<Found | null> {
+  const language = searchLanguageFor(title, requested);
+  const query = { kind, title, year };
+  let best = pickBestMatch(query, await client.search(kind, title, year, language));
   // TMDB's year filter is exact, so a provider year that is off by one can hide the
   // right title. Search again without it; pickBestMatch still enforces +-1 year.
-  if (!best && item.year != null) {
-    best = pickBestMatch(query, await client.search(item.kind, item.title, null, language));
+  if (!best && year != null) {
+    best = pickBestMatch(query, await client.search(kind, title, null, language));
   }
   return best ? { id: best.result.id, confidence: best.confidence } : null;
+}
+
+async function findBySearch(client: TmdbClient, item: RequestItem, language: Language): Promise<Found | null> {
+  const found = await searchOne(client, item.kind, item.title, item.year, language);
+  if (found || !item.altTitle) return found;
+  return await searchOne(client, item.kind, item.altTitle, item.year, language);
 }
 
 function buildRows(
