@@ -1,5 +1,6 @@
 package com.iptvcinema.tv.core.data.repository
 
+import com.iptvcinema.tv.core.metadata.MetadataRepository
 import com.iptvcinema.tv.core.data.fake.FakeDataProvider
 import com.iptvcinema.tv.core.data.local.CloudUserDataCache
 import com.iptvcinema.tv.core.data.mapper.CatalogEntityMapper.toDomain
@@ -89,6 +90,7 @@ class CatalogRepository @Inject constructor(
     private val catalogSyncCoordinator: Provider<CatalogSyncCoordinator>,
     private val authRepository: AuthRepository,
     private val cloudUserDataCache: CloudUserDataCache,
+    private val metadataRepository: MetadataRepository,
 ) {
     fun observeSyncState(): Flow<CatalogSyncState?> =
         appSessionRepository.sessionState.flatMapLatest { session ->
@@ -251,8 +253,8 @@ class CatalogRepository @Inject constructor(
                 if (sourceId == null) {
                     flowOf(emptyList())
                 } else {
-                    catalogDaoFacade.movies.observeRecentlyAdded(sourceId, limit).map { movies ->
-                        movies.map { movie ->
+                    catalogDaoFacade.movies.observeRecentlyAdded(sourceId, limit).withMetadata(sourceId).map { movies ->
+                        metadataRepository.overlayMovies(sourceId, movies).map { movie ->
                             with(CatalogUiMapper) { movie.toDomain().toMovieItem() }
                         }
                     }
@@ -269,8 +271,8 @@ class CatalogRepository @Inject constructor(
                 if (sourceId == null) {
                     flowOf(null)
                 } else {
-                    catalogDaoFacade.movies.observeFeatured(sourceId, limit = 1).map { movies ->
-                        movies.firstOrNull()?.let { movie ->
+                    catalogDaoFacade.movies.observeFeatured(sourceId, limit = 1).withMetadata(sourceId).map { movies ->
+                        metadataRepository.overlayMovie(sourceId, movies.firstOrNull())?.let { movie ->
                             with(CatalogUiMapper) { movie.toDomain().toMovieItem() }
                         }
                     }
@@ -287,8 +289,8 @@ class CatalogRepository @Inject constructor(
                 if (sourceId == null) {
                     flowOf(null)
                 } else {
-                    catalogDaoFacade.series.observeFeatured(sourceId, limit = 1).map { series ->
-                        series.firstOrNull()?.let { item ->
+                    catalogDaoFacade.series.observeFeatured(sourceId, limit = 1).withMetadata(sourceId).map { series ->
+                        metadataRepository.overlaySeries(sourceId, series.firstOrNull())?.let { item ->
                             with(CatalogUiMapper) { item.toDomain().toSeriesItem() }
                         }
                     }
@@ -438,10 +440,24 @@ class CatalogRepository @Inject constructor(
     ): CatalogChannel? = adjacentChannel(getOrderedChannels(sourceId), currentChannelId, direction, isAllowed)
 
     suspend fun getMovie(sourceId: String, movieId: String): CatalogMovie? =
-        catalogDaoFacade.movies.getById(sourceId, movieId)?.toDomain()
+        metadataRepository.overlayMovie(sourceId, catalogDaoFacade.movies.getById(sourceId, movieId))?.toDomain()
 
     suspend fun getSeries(sourceId: String, seriesId: String): CatalogSeries? =
-        catalogDaoFacade.series.getById(sourceId, seriesId)?.toDomain()
+        metadataRepository.overlaySeries(sourceId, catalogDaoFacade.series.getById(sourceId, seriesId))?.toDomain()
+
+    /**
+     * Fetches TMDB metadata for one title if it is missing or stale. True when new metadata was
+     * saved, so the caller can read the title again.
+     */
+    suspend fun enrichMovieMetadata(sourceId: String, movieId: String): Boolean {
+        val movie = catalogDaoFacade.movies.getById(sourceId, movieId) ?: return false
+        return metadataRepository.enrichMovies(sourceId, listOf(movie))
+    }
+
+    suspend fun enrichSeriesMetadata(sourceId: String, seriesId: String): Boolean {
+        val series = catalogDaoFacade.series.getById(sourceId, seriesId) ?: return false
+        return metadataRepository.enrichSeries(sourceId, listOf(series))
+    }
 
     suspend fun getEpisode(sourceId: String, episodeId: String): CatalogEpisode? =
         catalogDaoFacade.episodes.getById(sourceId, episodeId)?.toDomain()
@@ -461,10 +477,8 @@ class CatalogRepository @Inject constructor(
         } else {
             catalogDaoFacade.movies.getFeatured(sourceId, fetchLimit)
         }
-        return movies
-            .filter { it.id != excludeMovieId }
-            .take(limit)
-            .map { it.toDomain() }
+        val related = movies.filter { it.id != excludeMovieId }.take(limit)
+        return metadataRepository.overlayMovies(sourceId, related).map { it.toDomain() }
     }
 
     suspend fun getRelatedSeries(
@@ -479,10 +493,8 @@ class CatalogRepository @Inject constructor(
         } else {
             catalogDaoFacade.series.getFeatured(sourceId, fetchLimit)
         }
-        return series
-            .filter { it.id != excludeSeriesId }
-            .take(limit)
-            .map { it.toDomain() }
+        val related = series.filter { it.id != excludeSeriesId }.take(limit)
+        return metadataRepository.overlaySeries(sourceId, related).map { it.toDomain() }
     }
 
     suspend fun upsertEpisodes(episodes: List<com.iptvcinema.tv.core.database.entity.LocalEpisodeEntity>) {
@@ -714,14 +726,14 @@ class CatalogRepository @Inject constructor(
                     .observeByCategoryLimited(sourceId, selectedCategory.id, MOVIE_BROWSE_LIMIT)
                     .orWhenEmpty(allMoviesFlow)
             }
-            resolvedMovieFlow.map { movies ->
+            resolvedMovieFlow.withMetadata(sourceId).map { movies ->
                 if (categories.isEmpty() && movies.isEmpty()) {
                     CatalogBrowseState(CatalogLoadState.Empty, message = appStrings.get(R.string.msg_no_movies_synced))
                 } else {
                     CatalogBrowseState(
                         loadState = CatalogLoadState.Ready,
                         categories = categoryNames.ifEmpty { listOf("All Movies") },
-                        items = movies.map { movie ->
+                        items = metadataRepository.overlayMovies(sourceId, movies).map { movie ->
                             with(CatalogUiMapper) { movie.toDomain().toMovieItem() }
                         },
                     )
@@ -748,14 +760,14 @@ class CatalogRepository @Inject constructor(
             } else {
                 catalogDaoFacade.series.observeByCategory(sourceId, selectedCategory.id).orWhenEmpty(allSeriesFlow)
             }
-            seriesFlow.map { seriesItems ->
+            seriesFlow.withMetadata(sourceId).map { seriesItems ->
                 if (categories.isEmpty() && seriesItems.isEmpty()) {
                     CatalogBrowseState(CatalogLoadState.Empty, message = appStrings.get(R.string.msg_no_series_synced))
                 } else {
                     CatalogBrowseState(
                         loadState = CatalogLoadState.Ready,
                         categories = categoryNames.ifEmpty { listOf("All Series") },
-                        items = seriesItems.map { series ->
+                        items = metadataRepository.overlaySeries(sourceId, seriesItems).map { series ->
                             with(CatalogUiMapper) { series.toDomain().toSeriesItem() }
                         },
                     )
@@ -763,6 +775,10 @@ class CatalogRepository @Inject constructor(
             }
         }
     }
+
+    /** Re-emits the latest rows when TMDB metadata for [sourceId] lands, so open screens update. */
+    private fun <T> Flow<T>.withMetadata(sourceId: String): Flow<T> =
+        combine(this, metadataRepository.observeChanges(sourceId)) { rows, _ -> rows }
 
     /** This flow's rows, or [fallback]'s while this one has none; [fallback] is only read then. */
     private fun <T> Flow<List<T>>.orWhenEmpty(fallback: Flow<List<T>>): Flow<List<T>> =

@@ -75,6 +75,8 @@ data class LocalMovieEntity(
     val youtubeTrailer: String? = null,
     val sortOrder: Int = 0,
     val addedAt: Long? = null,
+    // TMDB id when the provider sends one; lets metadata skip the title search.
+    val tmdbId: Int? = null,
     // Derived from rating so top-rated rails can use an index. Keep it last and never pass it
     // by hand; a copy(rating = ...) must also recompute it.
     val ratingValue: Double? = RatingValue.of(rating),
@@ -109,6 +111,8 @@ data class LocalSeriesEntity(
     val cast: String? = null,
     val youtubeTrailer: String? = null,
     val sortOrder: Int = 0,
+    // TMDB id when the provider sends one (see LocalMovieEntity).
+    val tmdbId: Int? = null,
     // Derived from rating so top-rated rails can use an index (see LocalMovieEntity).
     val ratingValue: Double? = RatingValue.of(rating),
 )

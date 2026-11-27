@@ -5,6 +5,9 @@ import com.iptvcinema.tv.core.util.safeSummary
 import com.iptvcinema.tv.core.data.fake.FakeDataProvider
 import com.iptvcinema.tv.core.data.mapper.CatalogEntityMapper.toDomain
 import com.iptvcinema.tv.core.database.CatalogDaoFacade
+import com.iptvcinema.tv.core.database.dao.MediaMetadataDao
+import com.iptvcinema.tv.core.database.entity.LocalMovieEntity
+import com.iptvcinema.tv.core.metadata.MetadataRepository
 import com.iptvcinema.tv.core.model.ChannelItem
 import com.iptvcinema.tv.core.model.MovieItem
 import com.iptvcinema.tv.core.model.SeriesItem
@@ -33,16 +36,27 @@ import kotlinx.coroutines.CancellationException
 class HomeContentRepository @Inject constructor(
     private val catalogDaoFacade: CatalogDaoFacade,
     private val catalogRepository: CatalogRepository,
+    private val metadataRepository: MetadataRepository,
+    private val mediaMetadataDao: MediaMetadataDao,
 ) {
     suspend fun loadCatalog(sourceId: String?, isDemoMode: Boolean): HomeCatalogSnapshot = when {
         isDemoMode -> demoCatalog()
         sourceId == null -> HomeCatalogSnapshot()
         else -> safely("catalog", HomeCatalogSnapshot()) {
             val movies = catalogDaoFacade.movies
+            val heroLimit = HomeContentRules.HERO_CANDIDATE_FETCH
+            // Provider titles with hero art, plus titles TMDB gave a backdrop and plot to.
+            val heroRows = (
+                movies.getNewestWithArtwork(sourceId, heroLimit) +
+                    mediaMetadataDao.getNewestEnrichedHeroMovies(sourceId, heroLimit)
+                )
+                .distinctBy { it.id }
+                .sortedWith(compareByDescending<LocalMovieEntity> { it.addedAt ?: Long.MIN_VALUE }.thenByDescending { it.sortOrder })
+                .take(heroLimit)
             HomeCatalogSnapshot(
-                heroCandidates = movies.getNewestWithArtwork(sourceId, HomeContentRules.HERO_CANDIDATE_FETCH)
+                heroCandidates = metadataRepository.overlayMovies(sourceId, heroRows).map { it.toDomain() },
+                newestMovies = metadataRepository.overlayMovies(sourceId, movies.getNewest(sourceId, RAIL_FETCH_LIMIT))
                     .map { it.toDomain() },
-                newestMovies = movies.getNewest(sourceId, RAIL_FETCH_LIMIT).map { it.toDomain() },
             )
         }
     }
@@ -108,13 +122,19 @@ class HomeContentRepository @Inject constructor(
             .map { name ->
                 HomeCategoryRail(
                     categoryName = name,
-                    movies = movieDao.getByCategoryNameLimited(sourceId, name, RAIL_FETCH_LIMIT).map { it.toDomain() },
+                    movies = metadataRepository.overlayMovies(
+                        sourceId,
+                        movieDao.getByCategoryNameLimited(sourceId, name, RAIL_FETCH_LIMIT),
+                    ).map { it.toDomain() },
                 )
             }
         val railArtwork = rails.associate { rail -> rail.categoryName to rail.movies.firstOrNull() }
         val tiles = names.map { name ->
             val sample = railArtwork[name]
-                ?: movieDao.getByCategoryNameLimited(sourceId, name, 1).firstOrNull()?.toDomain()
+                ?: metadataRepository.overlayMovie(
+                    sourceId,
+                    movieDao.getByCategoryNameLimited(sourceId, name, 1).firstOrNull(),
+                )?.toDomain()
             BrowseCategory(name = name, itemCount = 0, backdropUrl = sample?.backdropUrl, posterUrl = sample?.posterUrl)
         }
         return HomeCategoryShelf(rails = rails, tiles = tiles)
@@ -167,7 +187,10 @@ class HomeContentRepository @Inject constructor(
         return categories.map { name ->
             HomeCategoryRail(
                 categoryName = name,
-                movies = movieDao.getByCategoryNameLimited(sourceId, name, RAIL_FETCH_LIMIT).map { it.toDomain() },
+                movies = metadataRepository.overlayMovies(
+                        sourceId,
+                        movieDao.getByCategoryNameLimited(sourceId, name, RAIL_FETCH_LIMIT),
+                    ).map { it.toDomain() },
             )
         }
     }

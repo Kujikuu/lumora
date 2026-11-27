@@ -12,6 +12,7 @@ import com.iptvcinema.tv.core.model.catalog.CatalogContentType
 import com.iptvcinema.tv.core.model.catalog.CatalogEpisode
 import com.iptvcinema.tv.core.model.catalog.CatalogMovie
 import com.iptvcinema.tv.core.model.catalog.CatalogSeries
+import kotlinx.serialization.json.JsonElement
 
 object XtreamNormalizer {
     fun normalizeLiveCategories(
@@ -139,6 +140,7 @@ object XtreamNormalizer {
             youtubeTrailer = dto.youtubeTrailer?.trim()?.takeIf { it.isNotBlank() },
             sortOrder = index,
             addedAt = parseAddedTimestamp(dto.added),
+            tmdbId = parseTmdbId(dto.tmdb, dto.tmdbId),
         )
     }
 
@@ -180,8 +182,15 @@ object XtreamNormalizer {
             cast = dto.cast?.trim()?.takeIf { it.isNotBlank() },
             youtubeTrailer = dto.youtubeTrailer?.trim()?.takeIf { it.isNotBlank() },
             sortOrder = index,
+            tmdbId = parseTmdbId(dto.tmdb, dto.tmdbId),
         )
     }
+
+    /** A positive TMDB id from either field; panels send "", "0" or junk when they have none. */
+    internal fun parseTmdbId(vararg candidates: JsonElement?): Int? =
+        candidates.firstNotNullOfOrNull { element ->
+            element.asIdString()?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+        }
 
     fun normalizeSeriesInfo(
         sourceId: String,

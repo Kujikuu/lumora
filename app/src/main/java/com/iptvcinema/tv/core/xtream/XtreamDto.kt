@@ -89,6 +89,9 @@ data class XtreamVodStreamDto(
     @SerialName("backdrop_path") val backdropPath: JsonElement? = null,
     @SerialName("youtube_trailer") val youtubeTrailer: String? = null,
     @SerialName("genre") val genre: String? = null,
+    // Panels disagree on the key name, so both are read.
+    @SerialName("tmdb") val tmdb: JsonElement? = null,
+    @SerialName("tmdb_id") val tmdbId: JsonElement? = null,
 )
 
 @Serializable
@@ -110,6 +113,8 @@ data class XtreamSeriesDto(
     @SerialName("backdrop_path") val backdropPath: JsonElement? = null,
     @SerialName("youtube_trailer") val youtubeTrailer: String? = null,
     @SerialName("episode_run_time") val episodeRunTime: String? = null,
+    @SerialName("tmdb") val tmdb: JsonElement? = null,
+    @SerialName("tmdb_id") val tmdbId: JsonElement? = null,
 )
 
 @Serializable

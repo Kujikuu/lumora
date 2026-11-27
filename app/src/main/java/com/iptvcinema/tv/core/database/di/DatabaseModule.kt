@@ -6,6 +6,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.iptvcinema.tv.core.database.IptvDatabase
+import com.iptvcinema.tv.core.database.dao.MediaMetadataDao
 import com.iptvcinema.tv.core.database.dao.UserDataCacheDao
 import dagger.Module
 import dagger.Provides
@@ -36,6 +37,7 @@ object DatabaseModule {
         MIGRATION_8_9,
         MIGRATION_9_10,
         MIGRATION_10_11,
+        MIGRATION_11_12,
     )
         // Room picks TRUNCATE on low-RAM devices (like our target TVs), where UI reads wait
         // behind sync writes. WAL lets reads run while a sync is writing.
@@ -256,6 +258,26 @@ object DatabaseModule {
             db.execSQL(MOVIES_HERO_INDEX_V11)
         }
     }
+
+    /** TMDB metadata lives in its own table; movies and series keep the provider's TMDB id. */
+    internal val MIGRATION_11_12 = object : Migration(11, 12) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `media_metadata` (" +
+                    "`sourceId` TEXT NOT NULL, `contentType` TEXT NOT NULL, `contentId` TEXT NOT NULL, " +
+                    "`language` TEXT NOT NULL, `matched` INTEGER NOT NULL, `tmdbId` INTEGER, " +
+                    "`overview` TEXT, `posterUrl` TEXT, `backdropUrl` TEXT, `voteAverage` REAL, " +
+                    "`releaseYear` INTEGER, `runtimeMinutes` INTEGER, `genres` TEXT, `cast` TEXT, " +
+                    "`trailerKey` TEXT, `fetchedAtMs` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`sourceId`, `contentType`, `contentId`))",
+            )
+            db.execSQL("ALTER TABLE movies ADD COLUMN tmdbId INTEGER")
+            db.execSQL("ALTER TABLE series ADD COLUMN tmdbId INTEGER")
+        }
+    }
+
+    @Provides
+    fun provideMediaMetadataDao(database: IptvDatabase): MediaMetadataDao = database.mediaMetadataDao()
 
     @Provides
     fun provideUserDataCacheDao(database: IptvDatabase): UserDataCacheDao = database.userDataCacheDao()

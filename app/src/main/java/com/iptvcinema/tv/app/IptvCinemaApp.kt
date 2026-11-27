@@ -9,6 +9,7 @@ import coil.ImageLoaderFactory
 import com.iptvcinema.tv.core.data.local.LocalCredentialsStore
 import com.iptvcinema.tv.core.data.repository.AuthRepository
 import com.iptvcinema.tv.core.di.ApplicationScope
+import com.iptvcinema.tv.core.metadata.MetadataEnrichScheduler
 import com.iptvcinema.tv.core.network.StreamingDownloader
 import com.iptvcinema.tv.core.sync.CloudSyncInitializer
 import com.iptvcinema.tv.core.tvhome.WatchNextSync
@@ -40,6 +41,7 @@ class IptvCinemaApp : Application(), ImageLoaderFactory, Configuration.Provider 
     @Inject lateinit var localCredentialsStore: Lazy<LocalCredentialsStore>
     @Inject lateinit var firstFrameSignal: FirstFrameSignal
     @Inject lateinit var streamingDownloader: Lazy<StreamingDownloader>
+    @Inject lateinit var metadataEnrichScheduler: Lazy<MetadataEnrichScheduler>
 
     @Inject
     @field:ApplicationScope
@@ -74,6 +76,7 @@ class IptvCinemaApp : Application(), ImageLoaderFactory, Configuration.Provider 
             watchNextSync.get()
             programReminderAlerts.get()
             warmUp("sync temp files") { streamingDownloader.get().sweepLeftovers() }
+            warmUp("tmdb metadata") { metadataEnrichScheduler.get().schedule() }
         }
     }
 

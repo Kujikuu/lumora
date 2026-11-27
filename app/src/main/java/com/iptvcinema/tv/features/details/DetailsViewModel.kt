@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class DetailsLoadState {
@@ -163,6 +164,46 @@ class DetailsViewModel @Inject constructor(
                         controls,
                     ),
             )
+            refreshMovieMetadata(sourceId, movieId)
+        }
+    }
+
+    /** Shows provider data at once, then swaps in TMDB art and text if they arrive. */
+    private fun refreshMovieMetadata(sourceId: String, movieId: String) {
+        viewModelScope.launch {
+            if (!catalogRepository.enrichMovieMetadata(sourceId, movieId)) return@launch
+            val updated = catalogRepository.getMovie(sourceId, movieId) ?: return@launch
+            _movieUiState.update { state ->
+                if (state.catalogMovie?.id != movieId) return@update state
+                val item = updated.toMovieItem()
+                state.copy(
+                    // Keep the rating the parental check used; only art and text change.
+                    movie = item.copy(rating = state.movie?.rating ?: item.rating),
+                    catalogMovie = updated,
+                    cast = CastParser.parseCastMembers(updated.cast),
+                )
+            }
+        }
+    }
+
+    private fun refreshSeriesMetadata(sourceId: String, seriesId: String) {
+        viewModelScope.launch {
+            if (!catalogRepository.enrichSeriesMetadata(sourceId, seriesId)) return@launch
+            val updated = catalogRepository.getSeries(sourceId, seriesId) ?: return@launch
+            _seriesUiState.update { state ->
+                val current = state.series
+                if (state.catalogSeries?.id != seriesId || current == null) return@update state
+                state.copy(
+                    series = current.copy(
+                        imageUrl = updated.posterUrl ?: current.imageUrl,
+                        backdropUrl = updated.backdropUrl ?: current.backdropUrl,
+                        plot = current.plot.ifBlank { updated.plot.orEmpty() },
+                        year = if (current.year > 0) current.year else updated.year ?: 0,
+                    ),
+                    catalogSeries = updated,
+                    cast = state.cast.ifEmpty { CastParser.parseCastMembers(updated.cast) },
+                )
+            }
         }
     }
 
@@ -261,6 +302,7 @@ class DetailsViewModel @Inject constructor(
                         controls,
                     ),
             )
+            refreshSeriesMetadata(sourceId, seriesId)
         }
     }
 

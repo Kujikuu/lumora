@@ -14,6 +14,7 @@ import com.iptvcinema.tv.core.database.dao.SeriesDao
 import com.iptvcinema.tv.core.database.dao.SyncStateDao
 import com.iptvcinema.tv.core.database.dao.CatalogSyncMetadataDao
 import com.iptvcinema.tv.core.database.entity.LocalCategoryEntity
+import com.iptvcinema.tv.core.database.entity.MediaMetadataEntity
 import com.iptvcinema.tv.core.database.entity.LocalChannelEntity
 import com.iptvcinema.tv.core.database.entity.LocalEpisodeEntity
 import com.iptvcinema.tv.core.database.entity.LocalMovieEntity
@@ -21,6 +22,7 @@ import com.iptvcinema.tv.core.database.entity.LocalProgramEntity
 import com.iptvcinema.tv.core.database.entity.LocalSeriesEntity
 import com.iptvcinema.tv.core.database.entity.LocalSourceSyncStateEntity
 import com.iptvcinema.tv.core.database.entity.CatalogSyncMetadataEntity
+import com.iptvcinema.tv.core.database.dao.MediaMetadataDao
 import com.iptvcinema.tv.core.database.dao.UserDataCacheDao
 import com.iptvcinema.tv.core.database.entity.CachedFavoriteEntity
 import com.iptvcinema.tv.core.database.entity.CachedParentalControlsEntity
@@ -45,8 +47,9 @@ import javax.inject.Singleton
         CachedUserSettingsEntity::class,
         CachedParentalControlsEntity::class,
         CachedPlaylistSourceEntity::class,
+        MediaMetadataEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = false,
 )
 abstract class IptvDatabase : RoomDatabase() {
@@ -59,6 +62,7 @@ abstract class IptvDatabase : RoomDatabase() {
     abstract fun syncStateDao(): SyncStateDao
     abstract fun catalogSyncMetadataDao(): CatalogSyncMetadataDao
     abstract fun userDataCacheDao(): UserDataCacheDao
+    abstract fun mediaMetadataDao(): MediaMetadataDao
 }
 
 data class CatalogReconcileResult(
@@ -149,6 +153,7 @@ class CatalogDaoFacade @Inject constructor(
         database.seriesDao().deleteBySource(sourceId)
         database.episodeDao().deleteBySource(sourceId)
         database.programDao().deleteBySource(sourceId)
+        database.mediaMetadataDao().deleteBySource(sourceId)
         database.syncStateDao().delete(sourceId)
         database.catalogSyncMetadataDao().deleteBySource(sourceId)
     }
