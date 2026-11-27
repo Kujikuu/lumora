@@ -37,12 +37,15 @@ class ConditionalFetchTest {
             }
             .build()
 
-        val result = M3uDownloader(client).downloadConditional(
+        val tempDir = java.nio.file.Files.createTempDirectory("fetch").toFile()
+        val result = M3uDownloader(StreamingDownloader(client) { tempDir }).downloadConditional(
             url = "https://example.test/catalog.m3u",
             validators = HttpValidators(etag = "old-etag", lastModified = "old-date"),
         )
 
         assertTrue(result is ConditionalFetchResult.Modified)
         assertEquals(HttpValidators(), result.validators)
+        tempDir.deleteRecursively()
+        Unit
     }
 }

@@ -4,9 +4,17 @@ object M3uParser {
     private val attributePattern = Regex("""([\w-]+)=("([^"]*)"|([^\s,"]+))""")
     private val urlPattern = Regex("""^https?://.+""", RegexOption.IGNORE_CASE)
 
-    fun parse(content: String): List<M3uEntry> {
-        val normalized = content.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
-        val lines = normalized.lineSequence().map { it.trim() }.toList()
+    fun parse(content: String): List<M3uEntry> = parse(content.lineSequence())
+
+    /**
+     * Parses a playlist one line at a time, so a large file can be read straight from disk with
+     * `bufferedReader().useLines { parse(it) }` instead of being loaded whole. Handles a leading
+     * BOM and any line ending.
+     */
+    fun parse(rawLines: Sequence<String>): List<M3uEntry> {
+        val lines = rawLines.mapIndexed { index, line ->
+            (if (index == 0) line.removePrefix("\uFEFF") else line).trim()
+        }
 
         val entries = mutableListOf<M3uEntry>()
         var pendingExtInf: ExtInfLine? = null

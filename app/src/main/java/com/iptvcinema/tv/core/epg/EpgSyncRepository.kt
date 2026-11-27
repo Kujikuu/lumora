@@ -3,6 +3,8 @@ package com.iptvcinema.tv.core.epg
 import com.iptvcinema.tv.core.database.CatalogDaoFacade
 import com.iptvcinema.tv.core.database.entity.LocalChannelEntity
 import com.iptvcinema.tv.core.di.ApplicationScope
+import com.iptvcinema.tv.core.network.MaybeGzip
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
@@ -31,19 +33,25 @@ class EpgSyncRepository @Inject constructor(
     suspend fun syncEpg(
         sourceId: String,
         channels: List<LocalChannelEntity>,
-        fetchXml: suspend () -> String,
+        openXml: suspend () -> File,
     ): EpgSyncOutcome = withContext(Dispatchers.IO) {
         try {
-            val xml = fetchXml()
-            val nowMs = System.currentTimeMillis()
-            val programs = withContext(Dispatchers.Default) {
-                xmltvParser.parse(sourceId, xml, channels, nowMs)
+            // Download first, outside the transaction, so a slow network never holds the DB lock.
+            val file = openXml()
+            val programCount = try {
+                val nowMs = System.currentTimeMillis()
+                catalogDaoFacade.replaceProgramsStreaming(sourceId) { writeBatch ->
+                    MaybeGzip.open(file).use { input ->
+                        xmltvParser.parse(sourceId, input, channels, nowMs, onBatch = writeBatch)
+                    }
+                }
+            } finally {
+                file.delete()
             }
-            catalogDaoFacade.replacePrograms(sourceId, programs)
             EpgSyncOutcome(
-                programCount = programs.size,
-                epgAvailable = programs.isNotEmpty(),
-                message = if (programs.isEmpty()) "No EPG data" else "${programs.size} programs",
+                programCount = programCount,
+                epgAvailable = programCount > 0,
+                message = if (programCount == 0) "No EPG data" else "$programCount programs",
                 isSuccess = true,
             )
         } catch (error: CancellationException) {
@@ -61,22 +69,22 @@ class EpgSyncRepository @Inject constructor(
     fun syncEpgInBackground(
         sourceId: String,
         channels: List<LocalChannelEntity>,
-        fetchXml: suspend () -> String,
+        openXml: suspend () -> File,
         onComplete: suspend (EpgSyncOutcome) -> Unit = {},
     ): Job = backgroundJobs.launch(sourceId) {
-        syncEpgAndRecord(sourceId, channels, fetchXml, onComplete)
+        syncEpgAndRecord(sourceId, channels, openXml, onComplete)
     }
 
     suspend fun syncEpgAndWait(
         sourceId: String,
         channels: List<LocalChannelEntity>,
-        fetchXml: suspend () -> String,
+        openXml: suspend () -> File,
         onComplete: suspend (EpgSyncOutcome) -> Unit = {},
     ): EpgSyncOutcome {
         val completion = CompletableDeferred<EpgSyncOutcome>()
         val job = backgroundJobs.launch(sourceId) {
             try {
-                completion.complete(syncEpgAndRecord(sourceId, channels, fetchXml, onComplete))
+                completion.complete(syncEpgAndRecord(sourceId, channels, openXml, onComplete))
             } catch (error: CancellationException) {
                 completion.cancel(error)
                 throw error
@@ -107,10 +115,10 @@ class EpgSyncRepository @Inject constructor(
     private suspend fun syncEpgAndRecord(
         sourceId: String,
         channels: List<LocalChannelEntity>,
-        fetchXml: suspend () -> String,
+        openXml: suspend () -> File,
         onComplete: suspend (EpgSyncOutcome) -> Unit,
     ): EpgSyncOutcome {
-        var outcome = syncEpg(sourceId, channels, fetchXml)
+        var outcome = syncEpg(sourceId, channels, openXml)
         try {
             updateEpgAvailable(sourceId, outcome.epgAvailable)
         } catch (error: CancellationException) {

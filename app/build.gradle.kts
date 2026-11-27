@@ -138,6 +138,8 @@ dependencies {
     testImplementation(libs.junit)
     // android.jar stubs org.json; unit tests of the launcher snapshot codec need the real one.
     testImplementation(libs.org.json)
+    // android.jar only stubs XmlPullParser; XMLTV parser tests run on the real kxml2 parser.
+    testImplementation(libs.kxml2)
     testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)

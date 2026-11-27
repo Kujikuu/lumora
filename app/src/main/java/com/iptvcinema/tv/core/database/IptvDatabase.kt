@@ -115,13 +115,21 @@ class CatalogDaoFacade @Inject constructor(
         if (series.isNotEmpty()) database.seriesDao().upsertAll(series)
     }
 
-    suspend fun replacePrograms(sourceId: String, programs: List<LocalProgramEntity>) {
-        database.withTransaction {
-            database.programDao().deleteBySource(sourceId)
-            if (programs.isNotEmpty()) database.programDao().upsertAll(programs)
-            val cutoffMs = System.currentTimeMillis() - com.iptvcinema.tv.core.epg.EpgSyncRepository.TRIM_PAST_MS
-            database.programDao().deleteOlderThan(sourceId, cutoffMs)
-        }
+    /**
+     * Replaces a source's guide in one transaction while [writePrograms] streams batches in, so
+     * the full program list never has to sit in memory. WAL keeps readers on the old guide until
+     * commit, and any failure rolls back to it. Returns what [writePrograms] returns.
+     */
+    suspend fun replaceProgramsStreaming(
+        sourceId: String,
+        writePrograms: suspend (writeBatch: suspend (List<LocalProgramEntity>) -> Unit) -> Int,
+    ): Int = database.withTransaction {
+        val dao = database.programDao()
+        dao.deleteBySource(sourceId)
+        val count = writePrograms { batch -> if (batch.isNotEmpty()) dao.upsertAll(batch) }
+        val cutoffMs = System.currentTimeMillis() - com.iptvcinema.tv.core.epg.EpgSyncRepository.TRIM_PAST_MS
+        dao.deleteOlderThan(sourceId, cutoffMs)
+        count
     }
 
     /** Swaps one series' episodes in a single transaction, so a cancel never leaves it empty. */

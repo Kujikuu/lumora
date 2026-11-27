@@ -93,4 +93,23 @@ class M3uParserTest {
     fun parse_emptyPlaylist_returnsEmptyList() {
         assertTrue(M3uParser.parse("#EXTM3U\n").isEmpty())
     }
+
+    @Test
+    fun `parse reads a line stream with BOM and mixed line endings from disk`() {
+        val file = java.io.File.createTempFile("playlist", ".m3u")
+        try {
+            file.writeText(
+                "\uFEFF#EXTM3U\r\n#EXTINF:-1 tvg-id=\"a\" group-title=\"News\",Channel A\r\nhttp://example.com/a\n" +
+                    "#EXTINF:-1,Channel B\rhttp://example.com/b\n",
+            )
+
+            val entries = file.bufferedReader().useLines { M3uParser.parse(it) }
+
+            assertEquals(listOf("Channel A", "Channel B"), entries.map { it.name })
+            assertEquals("a", entries.first().tvgId)
+            assertEquals("http://example.com/b", entries.last().url)
+        } finally {
+            file.delete()
+        }
+    }
 }

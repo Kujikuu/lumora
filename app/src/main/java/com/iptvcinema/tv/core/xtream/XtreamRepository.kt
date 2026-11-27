@@ -10,6 +10,8 @@ import java.io.IOException
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
+import com.iptvcinema.tv.core.network.StreamingDownloader
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -28,6 +30,7 @@ sealed class XtreamAuthResult {
 class XtreamRepository @Inject constructor(
     private val retrofitFactory: XtreamRetrofitFactory,
     private val localCredentialsStore: LocalCredentialsStore,
+    private val streamingDownloader: StreamingDownloader,
 ) {
     private val serverZones = ConcurrentHashMap<String, ZoneId>()
 
@@ -140,10 +143,11 @@ class XtreamRepository @Inject constructor(
             )
         }
 
-    suspend fun fetchXmltv(credentials: XtreamCredentials): String {
+    /** Streams the provider's XMLTV to a temp file the caller must delete. */
+    suspend fun fetchXmltv(credentials: XtreamCredentials): File {
         val serverUrl = normalizedServer(credentials)
         val api = retrofitFactory.create(serverUrl)
-        return api.getXmltv(credentials.username, credentials.password).string()
+        return streamingDownloader.saveBody(api.getXmltv(credentials.username, credentials.password))
     }
 
     /**

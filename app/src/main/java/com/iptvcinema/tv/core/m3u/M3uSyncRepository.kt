@@ -113,7 +113,11 @@ class M3uSyncRepository @Inject constructor(
             when (response) {
                 is ConditionalFetchResult.Modified -> {
                     appendProgress(M3uSyncStep.DOWNLOADING, message = "Playlist downloaded")
-                    val entries = M3uParser.parse(response.body)
+                    val entries = try {
+                        response.body.bufferedReader().useLines { M3uParser.parse(it) }
+                    } finally {
+                        response.body.delete()
+                    }
                     if (entries.isEmpty()) throw M3uDownloadException.EmptyResponse("No valid channels found in playlist")
                     appendProgress(M3uSyncStep.PARSING, message = "${entries.size} channels parsed")
                     val (categories, channels) = M3uNormalizer.normalizeLiveCatalog(sourceId, entries)
@@ -171,14 +175,14 @@ class M3uSyncRepository @Inject constructor(
                     epgSyncRepository.syncEpgAndWait(
                         sourceId = sourceId,
                         channels = channelsForEpg,
-                        fetchXml = { m3uDownloader.download(epgUrl, options) },
+                        openXml = { m3uDownloader.downloadFile(epgUrl, options) },
                         onComplete = onComplete,
                     )
                 } else {
                     epgSyncRepository.syncEpgInBackground(
                         sourceId = sourceId,
                         channels = channelsForEpg,
-                        fetchXml = { m3uDownloader.download(epgUrl, options) },
+                        openXml = { m3uDownloader.downloadFile(epgUrl, options) },
                         onComplete = onComplete,
                     )
                 }

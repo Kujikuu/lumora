@@ -313,14 +313,14 @@ class XtreamSyncRepository @Inject constructor(
                     epgSyncRepository.syncEpgAndWait(
                         sourceId = sourceId,
                         channels = channelsForEpg,
-                        fetchXml = { xtreamRepository.fetchXmltv(credentials) },
+                        openXml = { xtreamRepository.fetchXmltv(credentials) },
                         onComplete = onComplete,
                     )
                 } else {
                     epgSyncRepository.syncEpgInBackground(
                         sourceId = sourceId,
                         channels = channelsForEpg,
-                        fetchXml = { xtreamRepository.fetchXmltv(credentials) },
+                        openXml = { xtreamRepository.fetchXmltv(credentials) },
                         onComplete = onComplete,
                     )
                 }
