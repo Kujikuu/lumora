@@ -5,6 +5,9 @@ import com.iptvcinema.tv.core.data.fake.FakeDataProvider
 import com.iptvcinema.tv.core.data.mapper.CatalogEntityMapper.toDomain
 import com.iptvcinema.tv.core.database.CatalogDaoFacade
 import com.iptvcinema.tv.core.database.dao.CategorySummary
+import com.iptvcinema.tv.core.database.entity.LocalMovieEntity
+import com.iptvcinema.tv.core.database.entity.LocalSeriesEntity
+import com.iptvcinema.tv.core.metadata.MetadataRepository
 import com.iptvcinema.tv.core.model.WatchHistoryContentType
 import com.iptvcinema.tv.core.model.WatchHistoryItem
 import com.iptvcinema.tv.core.model.catalog.CatalogMovie
@@ -35,7 +38,17 @@ class BrowseContentRepository @Inject constructor(
     private val catalogDaoFacade: CatalogDaoFacade,
     private val catalogRepository: CatalogRepository,
     private val homeContentRepository: HomeContentRepository,
+    private val metadataRepository: MetadataRepository,
 ) {
+    // TMDB art and text over provider rows, as everywhere else in the catalog.
+    @JvmName("withTmdbMovies")
+    private suspend fun List<LocalMovieEntity>.withTmdb(sourceId: String): List<LocalMovieEntity> =
+        metadataRepository.overlayMovies(sourceId, this)
+
+    @JvmName("withTmdbSeries")
+    private suspend fun List<LocalSeriesEntity>.withTmdb(sourceId: String): List<LocalSeriesEntity> =
+        metadataRepository.overlaySeries(sourceId, this)
+
     suspend fun loadMoviesCatalog(sourceId: String?, isDemoMode: Boolean): MoviesCatalogSnapshot = when {
         isDemoMode -> demoMoviesCatalog()
         sourceId == null -> MoviesCatalogSnapshot()
@@ -43,10 +56,10 @@ class BrowseContentRepository @Inject constructor(
             val movies = catalogDaoFacade.movies
             MoviesCatalogSnapshot(
                 newest = safely("newestMovies", emptyList()) {
-                    movies.getNewest(sourceId, RAIL_FETCH_LIMIT).map { it.toDomain() }
+                    movies.getNewest(sourceId, RAIL_FETCH_LIMIT).withTmdb(sourceId).map { it.toDomain() }
                 },
                 topRated = safely("topRatedMovies", emptyList()) {
-                    movies.getTopRated(sourceId, HomeContentRules.MIN_TOP_RATING, RAIL_FETCH_LIMIT).map { it.toDomain() }
+                    movies.getTopRated(sourceId, HomeContentRules.MIN_TOP_RATING, RAIL_FETCH_LIMIT).withTmdb(sourceId).map { it.toDomain() }
                 },
                 categories = safely("movieCategories", emptyList()) {
                     movies.getCategorySummaries(sourceId, CATEGORY_TILE_LIMIT).map { it.toBrowseCategory() }
@@ -91,10 +104,10 @@ class BrowseContentRepository @Inject constructor(
             val series = catalogDaoFacade.series
             SeriesCatalogSnapshot(
                 latest = safely("latestSeries", emptyList()) {
-                    series.getLatest(sourceId, RAIL_FETCH_LIMIT).map { it.toDomain() }
+                    series.getLatest(sourceId, RAIL_FETCH_LIMIT).withTmdb(sourceId).map { it.toDomain() }
                 },
                 topRated = safely("topRatedSeries", emptyList()) {
-                    series.getTopRated(sourceId, HomeContentRules.MIN_TOP_RATING, RAIL_FETCH_LIMIT).map { it.toDomain() }
+                    series.getTopRated(sourceId, HomeContentRules.MIN_TOP_RATING, RAIL_FETCH_LIMIT).withTmdb(sourceId).map { it.toDomain() }
                 },
                 categories = safely("seriesCategories", emptyList()) {
                     series.getCategorySummaries(sourceId, CATEGORY_TILE_LIMIT).map { it.toBrowseCategory() }
@@ -130,10 +143,10 @@ class BrowseContentRepository @Inject constructor(
         if (isDemoMode) return demoMoviesCatalog().topRated to demoSeriesCatalog().topRated
         sourceId ?: return emptyList<CatalogMovie>() to emptyList()
         val movies = safely("suggestedMovies", emptyList()) {
-            catalogDaoFacade.movies.getTopRated(sourceId, HomeContentRules.MIN_TOP_RATING, RAIL_FETCH_LIMIT).map { it.toDomain() }
+            catalogDaoFacade.movies.getTopRated(sourceId, HomeContentRules.MIN_TOP_RATING, RAIL_FETCH_LIMIT).withTmdb(sourceId).map { it.toDomain() }
         }
         val series = safely("suggestedSeries", emptyList()) {
-            catalogDaoFacade.series.getTopRated(sourceId, HomeContentRules.MIN_TOP_RATING, RAIL_FETCH_LIMIT).map { it.toDomain() }
+            catalogDaoFacade.series.getTopRated(sourceId, HomeContentRules.MIN_TOP_RATING, RAIL_FETCH_LIMIT).withTmdb(sourceId).map { it.toDomain() }
         }
         return movies to series
     }
@@ -163,13 +176,13 @@ class BrowseContentRepository @Inject constructor(
                 anchor.categoryName?.takeIf { it.isNotBlank() }
                     ?.let { movies.getByCategoryNameLimited(sourceId, it, RAIL_FETCH_LIMIT) }
                     .orEmpty()
-                    .map { it.toDomain().toRelatedItem() }
+                    .withTmdb(sourceId).map { it.toDomain().toRelatedItem() }
             },
             topRated = safely("topRatedMovies", emptyList()) {
-                movies.getTopRated(sourceId, HomeContentRules.MIN_TOP_RATING, RAIL_FETCH_LIMIT).map { it.toDomain().toRelatedItem() }
+                movies.getTopRated(sourceId, HomeContentRules.MIN_TOP_RATING, RAIL_FETCH_LIMIT).withTmdb(sourceId).map { it.toDomain().toRelatedItem() }
             },
             newest = safely("newestMovies", emptyList()) {
-                movies.getNewest(sourceId, RAIL_FETCH_LIMIT).map { it.toDomain().toRelatedItem() }
+                movies.getNewest(sourceId, RAIL_FETCH_LIMIT).withTmdb(sourceId).map { it.toDomain().toRelatedItem() }
             },
         )
     }
@@ -199,13 +212,13 @@ class BrowseContentRepository @Inject constructor(
                 anchor.categoryName?.takeIf { it.isNotBlank() }
                     ?.let { seriesDao.getByCategoryNameLimited(sourceId, it, RAIL_FETCH_LIMIT) }
                     .orEmpty()
-                    .map { it.toDomain().toRelatedItem() }
+                    .withTmdb(sourceId).map { it.toDomain().toRelatedItem() }
             },
             topRated = safely("topRatedSeries", emptyList()) {
-                seriesDao.getTopRated(sourceId, HomeContentRules.MIN_TOP_RATING, RAIL_FETCH_LIMIT).map { it.toDomain().toRelatedItem() }
+                seriesDao.getTopRated(sourceId, HomeContentRules.MIN_TOP_RATING, RAIL_FETCH_LIMIT).withTmdb(sourceId).map { it.toDomain().toRelatedItem() }
             },
             newest = safely("latestSeries", emptyList()) {
-                seriesDao.getLatest(sourceId, RAIL_FETCH_LIMIT).map { it.toDomain().toRelatedItem() }
+                seriesDao.getLatest(sourceId, RAIL_FETCH_LIMIT).withTmdb(sourceId).map { it.toDomain().toRelatedItem() }
             },
         )
     }
@@ -252,7 +265,7 @@ class BrowseContentRepository @Inject constructor(
         return categories.map { name ->
             SeriesCategoryRail(
                 categoryName = name,
-                series = seriesDao.getByCategoryNameLimited(sourceId, name, RAIL_FETCH_LIMIT).map { it.toDomain() },
+                series = seriesDao.getByCategoryNameLimited(sourceId, name, RAIL_FETCH_LIMIT).withTmdb(sourceId).map { it.toDomain() },
             )
         }
     }

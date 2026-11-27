@@ -2,8 +2,11 @@ package com.iptvcinema.tv.core.metadata
 
 import java.time.Year
 
-/** A provider title cut down to what TMDB can search for. */
-data class CleanTitle(val title: String, val year: Int?)
+/**
+ * A provider title cut down to what TMDB can search for. [altTitle] is another name for the same
+ * title, such as the Arabic half of "Qafla / قفلة"; the server tries it when [title] misses.
+ */
+data class CleanTitle(val title: String, val year: Int?, val altTitle: String? = null)
 
 /**
  * Provider titles carry language tags, quality labels and years in many shapes, such as
@@ -12,6 +15,7 @@ data class CleanTitle(val title: String, val year: Int?)
  */
 object TitleCleaner {
     private const val MIN_YEAR = 1900
+    private const val TATWEEL = "\u0640"
 
     // Upper-case language tags at the start: "AR |", "EN:", "AR -", "[AR]", "(EN)", "|AR|".
     // Upper case only, so "Thor: Ragnarok" keeps its "Thor".
@@ -27,6 +31,12 @@ object TitleCleaner {
     private val bracketed = Regex("""[\[(][^\])]*[\])]""")
     private val suffixYear = Regex("""[\s\-]+((?:19|20)\d{2})\s*$""")
     private val separators = Regex("""[|_]+""")
+
+    // "مدبلج" (dubbed) and "مترجم" (subtitled) tags, with an optional "للعربية"/"عربي" after them.
+    private val arabicTags = Regex("""[\s\-–(\[]*(?:مدبلج|مترجم)ة?(?:\s+(?:للعربية|بالعربية|عربي))?[)\]]?""")
+    private val arabicScript = Regex("""[\u0600-\u06FF]""")
+    private val latinLetter = Regex("""[A-Za-z]""")
+    private val bilingualSeparator = Regex("""\s*/\s*""")
     private val spaces = Regex("""\s+""")
 
     fun clean(raw: String, knownYear: Int? = null, currentYear: Int = Year.now().value): CleanTitle {
@@ -35,6 +45,9 @@ object TitleCleaner {
 
         var text = raw.trim()
         repeat(2) { text = text.replace(leadingTag, "") }
+
+        // Tatweel (ـ) only stretches letters, as in "مدبــلج"; it is never part of the name.
+        text = text.replace(TATWEEL, "").replace(arabicTags, " ")
 
         val bracketYear = bracketedYear.find(text)?.groupValues?.get(1)?.toInt()?.asYear()
         if (bracketYear != null) text = text.replace(bracketedYear, " ")
@@ -56,9 +69,28 @@ object TitleCleaner {
         }
         text = text.replace(spaces, " ").trim().trimEnd('-', ':', '.', ',').trim()
 
+        val (main, alt) = splitBilingual(text)
         return CleanTitle(
-            title = text.ifBlank { raw.trim() },
+            title = main.ifBlank { raw.trim() },
             year = knownYear?.asYear() ?: bracketYear ?: trailingYear,
+            altTitle = alt,
         )
+    }
+
+    /**
+     * "Qafla / قفلة" names one title in two scripts. The Latin half goes first (TMDB's English
+     * data is the fullest) and the Arabic half becomes the alternate.
+     */
+    private fun splitBilingual(text: String): Pair<String, String?> {
+        val parts = text.split(bilingualSeparator).map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.size != 2) return text to null
+        val (first, second) = parts
+        fun String.isArabic() = arabicScript.containsMatchIn(this) && !latinLetter.containsMatchIn(this)
+        fun String.isLatin() = latinLetter.containsMatchIn(this) && !arabicScript.containsMatchIn(this)
+        return when {
+            first.isLatin() && second.isArabic() -> first to second
+            first.isArabic() && second.isLatin() -> second to first
+            else -> text to null
+        }
     }
 }

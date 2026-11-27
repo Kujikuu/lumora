@@ -7,10 +7,15 @@ import com.iptvcinema.tv.core.database.entity.LocalMovieEntity
 import com.iptvcinema.tv.core.database.entity.LocalSeriesEntity
 import com.iptvcinema.tv.core.database.entity.MediaMetadataEntity
 import com.iptvcinema.tv.core.platform.AppLocaleHelper
+import com.iptvcinema.tv.core.di.ApplicationScope
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -32,18 +37,72 @@ class MetadataRepository @Inject constructor(
     private val dao: MediaMetadataDao,
     private val client: TmdbMetadataClient,
     @ApplicationContext private val context: Context,
+    @ApplicationScope private val applicationScope: CoroutineScope,
 ) {
+    private data class AutoLookup(val sourceId: String, val contentType: String, val targets: List<MetadataTarget>)
+
+    // Titles a screen showed without fresh metadata. One worker drains it, so lookups never
+    // run in parallel and never block the screen that asked.
+    private val autoLookups = Channel<AutoLookup>(Channel.UNLIMITED)
+    private val queuedKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    @Volatile
+    private var lastFailureAtMs = 0L
+
+    init {
+        applicationScope.launch {
+            for (request in autoLookups) {
+                try {
+                    enrich(request.sourceId, request.contentType, request.targets)
+                } finally {
+                    request.targets.forEach { queuedKeys.remove(queueKey(request.sourceId, request.contentType, it.contentId)) }
+                }
+            }
+        }
+    }
+
+    /**
+     * Lays cached metadata over [movies] and queues a background lookup for the ones shown
+     * without it. When those land, [observeChanges] ticks and open screens redraw.
+     */
     suspend fun overlayMovies(sourceId: String, movies: List<LocalMovieEntity>): List<LocalMovieEntity> {
         if (movies.isEmpty()) return movies
         val byId = load(sourceId, MediaMetadataEntity.TYPE_MOVIE, movies.map { it.id })
+        queueMissing(sourceId, MediaMetadataEntity.TYPE_MOVIE, byId, movies.asSequence().map { it.toTarget() })
         return movies.map { MetadataMerge.movie(it, byId[it.id]) }
     }
 
     suspend fun overlaySeries(sourceId: String, series: List<LocalSeriesEntity>): List<LocalSeriesEntity> {
         if (series.isEmpty()) return series
         val byId = load(sourceId, MediaMetadataEntity.TYPE_SERIES, series.map { it.id })
+        queueMissing(sourceId, MediaMetadataEntity.TYPE_SERIES, byId, series.asSequence().map { it.toTarget() })
         return series.map { MetadataMerge.series(it, byId[it.id]) }
     }
+
+    private fun queueMissing(
+        sourceId: String,
+        contentType: String,
+        cached: Map<String, MediaMetadataEntity>,
+        shown: Sequence<MetadataTarget>,
+    ) {
+        val nowMs = System.currentTimeMillis()
+        // After a failure (offline, server down) wait before asking again.
+        if (nowMs - lastFailureAtMs < FAILURE_BACKOFF_MS) return
+        val language = lookupLanguage()
+        // Lazy: only the titles that are actually taken get marked as queued.
+        val due = shown
+            .filter { MetadataPolicy.needsLookup(cached[it.contentId], language, nowMs) }
+            .filter { queuedKeys.add(queueKey(sourceId, contentType, it.contentId)) }
+            .take(AUTO_LOOKUP_LIMIT)
+            .toList()
+        if (due.isNotEmpty()) autoLookups.trySend(AutoLookup(sourceId, contentType, due))
+    }
+
+    private fun queueKey(sourceId: String, contentType: String, contentId: String) = "$sourceId|$contentType|$contentId"
+
+    private fun LocalMovieEntity.toTarget() = MetadataTarget(id, title, year, tmdbId)
+
+    private fun LocalSeriesEntity.toTarget() = MetadataTarget(id, title, year, tmdbId)
 
     suspend fun overlayMovie(sourceId: String, movie: LocalMovieEntity?): LocalMovieEntity? =
         movie?.let { overlayMovies(sourceId, listOf(it)).single() }
@@ -60,14 +119,14 @@ class MetadataRepository @Inject constructor(
         enrich(
             sourceId = sourceId,
             contentType = MediaMetadataEntity.TYPE_MOVIE,
-            targets = movies.map { MetadataTarget(it.id, it.title, it.year, it.tmdbId) },
+            targets = movies.map { it.toTarget() },
         )
 
     suspend fun enrichSeries(sourceId: String, series: List<LocalSeriesEntity>): Boolean =
         enrich(
             sourceId = sourceId,
             contentType = MediaMetadataEntity.TYPE_SERIES,
-            targets = series.map { MetadataTarget(it.id, it.title, it.year, it.tmdbId) },
+            targets = series.map { it.toTarget() },
         )
 
     private suspend fun enrich(
@@ -92,6 +151,7 @@ class MetadataRepository @Inject constructor(
             } catch (error: Exception) {
                 // Metadata is a bonus: log and keep the provider data, never fail the caller.
                 Log.w(TAG, "TMDB lookup failed for ${chunk.size} $contentType titles: ${error.message}")
+                lastFailureAtMs = System.currentTimeMillis()
                 return changed
             }
             val byIndex = results.associateBy { it.index }
@@ -132,6 +192,7 @@ class MetadataRepository @Inject constructor(
             title = clean.title,
             year = clean.year,
             tmdbId = tmdbId,
+            altTitle = clean.altTitle,
         )
     }
 
@@ -139,6 +200,9 @@ class MetadataRepository @Inject constructor(
         private const val TAG = "MetadataRepository"
         // SQLite caps bound parameters; stay well under it.
         private const val SQL_IN_CHUNK = 500
+        // Enough for every card a screen shows at once; the rest come as the user scrolls.
+        private const val AUTO_LOOKUP_LIMIT = 80
+        private const val FAILURE_BACKOFF_MS = 2L * 60 * 1000
     }
 }
 
@@ -151,8 +215,12 @@ object MetadataPolicy {
     private const val BACKDROP_SIZE = "w1280"
     private const val MAX_CAST = 10
 
+    // Misses saved before Arabic names were searched in Arabic (2026-11-27) get one more try.
+    const val MISS_RULES_CHANGED_AT_MS = 1_795_747_800_000L
+
     fun needsLookup(cached: MediaMetadataEntity?, language: String, nowMs: Long): Boolean {
         if (cached == null || cached.language != language) return true
+        if (!cached.matched && cached.fetchedAtMs < MISS_RULES_CHANGED_AT_MS) return true
         val ttl = if (cached.matched) HIT_TTL_MS else MISS_TTL_MS
         return nowMs - cached.fetchedAtMs > ttl
     }

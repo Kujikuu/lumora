@@ -127,6 +127,9 @@ class HomeViewModel @Inject constructor(
         .distinctUntilChanged()
         .flatMapLatest { (session, continueWatchingEnabled) ->
             val profileId = session.profileId
+            // Ticks when TMDB art lands, so every card (Continue Watching too) is rebuilt with it.
+            val metadataTick = catalogRepository.observeMetadataChanges(session.sourceId)
+                .shareIn(viewModelScope, SharingStarted.WhileSubscribed(), replay = 1)
             // Each source emits its cache and then the server copy, which is usually the same.
             // Dropping repeats keeps an unchanged copy from rebuilding every rail again. Sources
             // read by more than one part of Home are shared so each loads once.
@@ -138,6 +141,7 @@ class HomeViewModel @Inject constructor(
                 ).distinctUntilChanged()
             val continueFlow = if (profileId != null && continueWatchingEnabled) {
                 watchHistoryRepository.observeContinueWatching(profileId, CONTINUE_WATCHING_LIMIT).distinctUntilChanged()
+                    .combine(metadataTick) { items, _ -> items }
             } else {
                 flowOf(emptyList())
             }
@@ -148,6 +152,7 @@ class HomeViewModel @Inject constructor(
             // writes in batches and the gate re-emits on each; let those settle so the catalog
             // queries run once per burst instead of being cancelled over and over.
             val catalogFlow = catalogRepository.observeHomeAvailability()
+                .combine(metadataTick) { gate, _ -> gate }
                 .withIndex()
                 .debounce { if (it.index == 0) 0L else CATALOG_SETTLE_MS }
                 .map { it.value }
@@ -164,7 +169,9 @@ class HomeViewModel @Inject constructor(
             val favoriteChannelIds = favoritesFlow
                 .map { favorites -> favorites.filter { it.contentType == FavoriteContentType.CHANNEL }.map { it.contentId } }
                 .distinctUntilChanged()
-            val personalFlow = combine(historyFlow, controlsFlow, favoriteChannelIds, ::Triple)
+            val personalFlow = combine(historyFlow, controlsFlow, favoriteChannelIds, metadataTick) { history, controls, ids, _ ->
+                Triple(history, controls, ids)
+            }
                 .mapLatest { (history, controls, channelIds) ->
                     homeContentRepository.loadPersonal(
                         sourceId = session.sourceId,

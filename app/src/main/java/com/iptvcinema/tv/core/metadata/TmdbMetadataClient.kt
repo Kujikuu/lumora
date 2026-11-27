@@ -23,6 +23,7 @@ data class TmdbLookupItem(
     val title: String,
     val year: Int? = null,
     val tmdbId: Int? = null,
+    val altTitle: String? = null,
 ) {
     companion object {
         const val KIND_MOVIE = "movie"

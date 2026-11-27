@@ -10,7 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MetadataPolicyTest {
-    private val now = 1_000_000_000_000L
+    private val now = MetadataPolicy.MISS_RULES_CHANGED_AT_MS + 30L * 24 * 60 * 60 * 1000
 
     private fun cached(matched: Boolean, ageMs: Long, language: String = "ar") = MediaMetadataEntity(
         sourceId = "s",
@@ -44,6 +44,15 @@ class MetadataPolicyTest {
         assertTrue(MetadataPolicy.needsLookup(cached(matched = true, ageMs = 31 * day), "ar", now))
         assertFalse(MetadataPolicy.needsLookup(cached(matched = false, ageMs = 6 * day), "ar", now))
         assertTrue(MetadataPolicy.needsLookup(cached(matched = false, ageMs = 8 * day), "ar", now))
+    }
+
+    @Test
+    fun `misses saved before the Arabic search fix are retried once`() {
+        val old = cached(matched = false, ageMs = 0).copy(fetchedAtMs = MetadataPolicy.MISS_RULES_CHANGED_AT_MS - 1)
+        val fresh = cached(matched = false, ageMs = 0).copy(fetchedAtMs = MetadataPolicy.MISS_RULES_CHANGED_AT_MS + 1)
+
+        assertTrue(MetadataPolicy.needsLookup(old, "ar", MetadataPolicy.MISS_RULES_CHANGED_AT_MS + 10))
+        assertFalse(MetadataPolicy.needsLookup(fresh, "ar", MetadataPolicy.MISS_RULES_CHANGED_AT_MS + 10))
     }
 
     @Test

@@ -1,5 +1,7 @@
 package com.iptvcinema.tv.features.browse
 
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.shareIn
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -151,11 +153,15 @@ abstract class BrowseTabViewModel<Catalog, Personal>(
         .distinctUntilChanged()
         .flatMapLatest { (session, continueWatchingEnabled) ->
             val profileId = session.profileId
+            // Ticks when TMDB art lands, so the tab's cards are rebuilt with it.
+            val metadataTick = deps.catalogRepository.observeMetadataChanges(session.sourceId)
+                .shareIn(viewModelScope, SharingStarted.WhileSubscribed(), replay = 1)
             val controlsFlow = profileId?.let { deps.parentalControlsRepository.observeControls(it) } ?: flowOf(null)
             val historyFlow = profileId?.let { deps.watchHistoryRepository.observeHistory(it, HISTORY_LIMIT) }
                 ?: flowOf(emptyList())
             val continueFlow = if (profileId != null && continueWatchingEnabled) {
                 deps.watchHistoryRepository.observeContinueWatching(profileId, CONTINUE_WATCHING_LIMIT)
+                    .combine(metadataTick) { items, _ -> items }
             } else {
                 flowOf(emptyList())
             }
@@ -163,6 +169,7 @@ abstract class BrowseTabViewModel<Catalog, Personal>(
             // A sync writes in batches and the gate re-emits on each; let those settle so the
             // catalog queries run once per burst instead of being cancelled over and over.
             val catalogFlow = observeAvailability()
+                .combine(metadataTick) { gate, _ -> gate }
                 .withIndex()
                 .debounce { if (it.index == 0) 0L else CATALOG_SETTLE_MS }
                 .map { it.value }
@@ -170,7 +177,7 @@ abstract class BrowseTabViewModel<Catalog, Personal>(
                     val catalog = if (gate.loadState == CatalogLoadState.Ready) loadCatalog(session) else emptyCatalog
                     gate to catalog
                 }
-            val personalFlow = combine(historyFlow, controlsFlow) { history, controls -> history to controls }
+            val personalFlow = combine(historyFlow, controlsFlow, metadataTick) { history, controls, _ -> history to controls }
                 .mapLatest { (history, controls) ->
                     loadPersonal(session, history) { name ->
                         controls != null && deps.parentalGate.isCategoryBlocked(name, controls)

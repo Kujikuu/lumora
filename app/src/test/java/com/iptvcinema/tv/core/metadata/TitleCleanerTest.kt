@@ -38,6 +38,25 @@ class TitleCleanerTest {
     }
 
     @Test
+    fun `drops Arabic dubbed and subtitled tags`() {
+        check("المينيون والوحوش - مدبلج", "المينيون والوحوش", null)
+        check("سجين 9 مدبلج", "سجين 9", null)
+        check("معوز - مدبلج", "معوز", null)
+        check("Inception (2010) مترجم", "Inception", 2010)
+        check("أختان غير شقيقتين -مدبلج", "أختان غير شقيقتين", null)
+        check("كونغ فو باندا (مدبلج للعربية)", "كونغ فو باندا", null)
+        check("Ratatouille مدبــلج", "Ratatouille", null)
+    }
+
+    @Test
+    fun `splits a two-script name into a title and an alternate`() {
+        assertEquals(CleanTitle("Qafla", null, "قفلة"), TitleCleaner.clean("Qafla/ قفلة", currentYear = 2026))
+        assertEquals(CleanTitle("The Batman", 2022, "باتمان"), TitleCleaner.clean("باتمان / The Batman (2022)", currentYear = 2026))
+        // Same script on both sides is not a translation pair.
+        assertEquals(CleanTitle("AC/DC Live", null, null), TitleCleaner.clean("AC/DC Live", currentYear = 2026))
+    }
+
+    @Test
     fun `prefers a known year from the catalog`() {
         assertEquals(CleanTitle("Dune", 2021), TitleCleaner.clean("Dune FHD", knownYear = 2021))
     }

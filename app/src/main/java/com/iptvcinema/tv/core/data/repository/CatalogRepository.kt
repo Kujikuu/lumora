@@ -35,6 +35,9 @@ import javax.inject.Provider
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.withIndex
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
@@ -776,6 +779,21 @@ class CatalogRepository @Inject constructor(
         }
     }
 
+    /**
+     * Ticks right away and then whenever TMDB metadata for [sourceId] lands, with bursts merged,
+     * so one-shot screens (Home, the Movies and Series tabs) can rebuild their cards.
+     */
+    @OptIn(FlowPreview::class)
+    fun observeMetadataChanges(sourceId: String?): Flow<Unit> =
+        if (sourceId == null) {
+            flowOf(Unit)
+        } else {
+            metadataRepository.observeChanges(sourceId)
+                .withIndex()
+                .debounce { if (it.index == 0) 0L else METADATA_SETTLE_MS }
+                .map { }
+        }
+
     /** Re-emits the latest rows when TMDB metadata for [sourceId] lands, so open screens update. */
     private fun <T> Flow<T>.withMetadata(sourceId: String): Flow<T> =
         combine(this, metadataRepository.observeChanges(sourceId)) { rows, _ -> rows }
@@ -799,6 +817,7 @@ class CatalogRepository @Inject constructor(
 
     private companion object {
         const val MOVIE_BROWSE_LIMIT = 2000
+        private const val METADATA_SETTLE_MS = 1_500L
         const val SERIES_BROWSE_LIMIT = 2000
         const val LAST_ADDED_BROWSE_LIMIT = 20
         const val CURRENT_PROGRAMS_BATCH_SIZE = 400
