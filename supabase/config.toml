@@ -318,6 +318,9 @@ allow_dynamic_registration = false
 [functions.exchange-activation-session]
 verify_jwt = false
 
+[functions.tmdb-metadata]
+verify_jwt = true
+
 [edge_runtime]
 enabled = true
 # Supported request policies: `oneshot`, `per_worker`.

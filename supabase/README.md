@@ -21,6 +21,8 @@ Phase 5 connects the Android TV app to Supabase Auth, syncs user data, and enabl
    - [`migrations/005_harden_activation_and_indexes.sql`](migrations/005_harden_activation_and_indexes.sql)
    - [`migrations/006_activation_housekeeping.sql`](migrations/006_activation_housekeeping.sql)
    - [`migrations/007_enable_realtime_user_data.sql`](migrations/007_enable_realtime_user_data.sql)
+   - [`migrations/008_activation_security.sql`](migrations/008_activation_security.sql)
+   - [`migrations/009_media_metadata.sql`](migrations/009_media_metadata.sql)
 
 ## 2. Auth providers
 
@@ -55,6 +57,30 @@ Flow:
 Deploy order matters: migration `008` and the new edge function change the request shape. Deploy them together with the TV app build that sends `session_id` + `qr_token`. Older app builds can no longer activate.
 
 Old activation rows are purged daily by pg_cron when the extension is enabled (Dashboard > Database > Extensions). Without pg_cron, run `select public.purge_stale_activation_sessions();` from any scheduler.
+
+## 3b. TMDB metadata function
+
+`tmdb-metadata` fills in posters, backdrops, plots, cast and trailers from TMDB. It keeps a shared cache in `public.media_metadata` (migration `009`), so each title is matched once for all users. The TMDB key stays on the server.
+
+Set the secret, then deploy:
+
+```bash
+supabase secrets set TMDB_API_KEY=your_tmdb_key
+```
+
+```bash
+supabase functions deploy tmdb-metadata
+```
+
+`TMDB_API_KEY` can be the v4 "API Read Access Token" (sent as a Bearer token) or the older v3 API key. The function needs a signed-in user's JWT (`verify_jwt = true` in `config.toml`).
+
+How it works: the app posts up to 40 items (`kind`, `title`, `year`, optional `tmdbId`) with `language` `ar` or `en`. Cached rows are reused for 30 days (hits) or 7 days (misses). Otherwise the function searches TMDB and only accepts a result whose normalized title is at least 85% similar and whose year is within one of the given year. Arabic plots fall back to English when TMDB has none. Each user can look up about 300 items per minute.
+
+Run the matcher tests with:
+
+```bash
+cd supabase/functions/tmdb-metadata && deno test
+```
 
 ## 4. Activation companion (production)
 
