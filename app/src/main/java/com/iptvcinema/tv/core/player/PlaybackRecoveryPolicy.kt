@@ -45,6 +45,16 @@ object PlaybackRecoveryPolicy {
         return baseDelayMs * (1L shl exponent)
     }
 
-    fun isStalled(stillBuffering: Boolean, positionAtStartMs: Long, currentPositionMs: Long): Boolean =
-        stillBuffering && currentPositionMs == positionAtStartMs
+    /**
+     * Stalled only when nothing moves: not the playhead and not the loaded part. A live stream
+     * that is still filling its cushion is loading, so it is not stalled.
+     */
+    fun isStalled(
+        stillBuffering: Boolean,
+        positionAtStartMs: Long,
+        currentPositionMs: Long,
+        bufferedAtStartMs: Long = currentPositionMs,
+        currentBufferedMs: Long = bufferedAtStartMs,
+    ): Boolean =
+        stillBuffering && currentPositionMs == positionAtStartMs && currentBufferedMs == bufferedAtStartMs
 }

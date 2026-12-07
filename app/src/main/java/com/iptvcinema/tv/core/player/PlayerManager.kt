@@ -1,9 +1,13 @@
 package com.iptvcinema.tv.core.player
 
+import android.app.ActivityManager
 import android.content.Context
+import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -57,6 +61,8 @@ class PlayerManager @Inject constructor(
     private var userOverrodeAudio = false
     private var userOverrodeSubtitles = false
     private var cachedMediaSourceFactory: Pair<PlaybackHeaders, DefaultMediaSourceFactory>? = null
+    private var loadControl: CushionLoadControl? = null
+    private val liveCushionPolicy = LiveCushionPolicy()
 
     // Dedicated client: no API interceptors (they would override provider user agents),
     // pooled connections so channel zaps reuse sockets to the same provider.
@@ -127,9 +133,24 @@ class PlayerManager @Inject constructor(
             )
         }
         stallJob?.cancel()
+        val cushionMs = if (request.isLive) {
+            liveCushionPolicy.cushionMs(providerKey(request), SystemClock.elapsedRealtime())
+        } else {
+            null
+        }
+        loadControl?.liveCushionMs = cushionMs
+        if (cushionMs != null) Log.d(TAG, "Live cushion ${cushionMs} ms for ${providerKey(request)}")
+        val mimeType = StreamMimeTypes.forUrl(request.streamUrl, request.isLive, isXtreamSource)
         val mediaItem = MediaItem.Builder()
             .setUri(request.streamUrl)
-            .setMimeType(StreamMimeTypes.forUrl(request.streamUrl, request.isLive, isXtreamSource))
+            .setMimeType(mimeType)
+            .apply {
+                // Only HLS has a live window to sit behind; a TS stream is cushioned by the
+                // load control alone.
+                if (cushionMs != null && mimeType == MimeTypes.APPLICATION_M3U8) {
+                    setLiveConfiguration(liveConfiguration(cushionMs))
+                }
+            }
             .build()
         val mediaSource = mediaSourceFactoryFor(request.headers).createMediaSource(mediaItem)
         // setMediaSource replaces the old stream in place. Skipping stop() keeps the last
@@ -145,6 +166,49 @@ class PlayerManager @Inject constructor(
         if (exoPlayer.playbackParameters.speed != 1f) exoPlayer.setPlaybackSpeed(1f)
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
+    }
+
+    // HLS live starts this far behind the live edge and never speeds up to catch it, which
+    // would eat the cushion. Progressive (TS) live ignores it; the load control does the work.
+    private fun liveConfiguration(cushionMs: Long): MediaItem.LiveConfiguration =
+        MediaItem.LiveConfiguration.Builder()
+            .setTargetOffsetMs(cushionMs)
+            .setMinPlaybackSpeed(1f)
+            .setMaxPlaybackSpeed(1f)
+            .build()
+
+    private fun providerKey(request: PlaybackRequest): String =
+        request.sourceId ?: request.streamUrl.substringAfter("://").substringBefore('/')
+
+    // A live stall means the network could not keep up: the next start, and the wait to
+    // resume now, use a bigger cushion.
+    private fun onLiveStall() {
+        val request = lastRequest ?: return
+        val cushionMs = liveCushionPolicy.onStall(providerKey(request), SystemClock.elapsedRealtime())
+        loadControl?.liveCushionMs = cushionMs
+        Log.d(TAG, "Live stall, cushion now ${cushionMs} ms")
+    }
+
+    /**
+     * Frees the buffer and decoders while the app is hidden and paused. The media item and
+     * position stay, so [PlayerCommand.Play] prepares it again on return.
+     */
+    fun trimForBackground() {
+        val exoPlayer = player ?: return
+        if (exoPlayer.isPlaying || exoPlayer.playbackState == Player.STATE_IDLE) return
+        stallJob?.cancel()
+        exoPlayer.stop()
+        // Coming back re-buffers; that wait is not a network stall.
+        _state.update { it.copy(hasFirstFrame = false) }
+    }
+
+    private fun resume(exoPlayer: ExoPlayer) {
+        if (exoPlayer.playbackState == Player.STATE_IDLE && exoPlayer.mediaItemCount > 0) {
+            // A live stream is reopened at the live edge, not where it was paused.
+            if (lastRequest?.isLive == true) exoPlayer.seekToDefaultPosition()
+            exoPlayer.prepare()
+        }
+        exoPlayer.play()
     }
 
     // Zapping usually stays on one provider, so the factory (and the extractor and HLS
@@ -163,9 +227,9 @@ class PlayerManager @Inject constructor(
         when (command) {
             PlayerCommand.PlayPause -> {
                 val exoPlayer = player ?: return
-                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                if (exoPlayer.isPlaying) exoPlayer.pause() else resume(exoPlayer)
             }
-            PlayerCommand.Play -> player?.play()
+            PlayerCommand.Play -> player?.let(::resume)
             PlayerCommand.Pause -> player?.pause()
             is PlayerCommand.SeekTo -> player?.seekTo(command.positionMs.coerceAtLeast(0L))
             is PlayerCommand.SeekRelative -> {
@@ -225,6 +289,7 @@ class PlayerManager @Inject constructor(
         player?.removeListener(playerListener)
         player?.release()
         player = null
+        loadControl = null
         trackedAudioGroupIndex = -1
         trackedSubtitleGroupIndex = -1
         pendingErrorMessage = null
@@ -259,7 +324,14 @@ class PlayerManager @Inject constructor(
     @OptIn(UnstableApi::class)
     private fun ensurePlayer(): ExoPlayer {
         player?.let { return it }
-        val loadControl = DefaultLoadControl.Builder()
+        val memoryInfo = ActivityManager.MemoryInfo()
+        val activityManager = context.getSystemService(ActivityManager::class.java)
+        activityManager?.getMemoryInfo(memoryInfo)
+        val targetBufferBytes = PlaybackTuning.targetBufferBytes(
+            totalRamBytes = memoryInfo.totalMem,
+            isLowRamDevice = activityManager?.isLowRamDevice ?: true,
+        )
+        val defaultLoadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 PlaybackTuning.MIN_BUFFER_MS,
                 PlaybackTuning.MAX_BUFFER_MS,
@@ -267,10 +339,11 @@ class PlayerManager @Inject constructor(
                 PlaybackTuning.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
             )
             // Size wins over time, so a high-bitrate stream stops buffering at the byte cap.
-            .setTargetBufferBytes(PlaybackTuning.targetBufferBytes(Runtime.getRuntime().maxMemory()))
+            .setTargetBufferBytes(targetBufferBytes)
             .setPrioritizeTimeOverSizeThresholds(false)
             .setBackBuffer(PlaybackTuning.BACK_BUFFER_MS, /* retainBackBufferFromKeyframe = */ true)
             .build()
+        val cushionLoadControl = CushionLoadControl(defaultLoadControl, targetBufferBytes)
         // Extension renderers (FFmpeg) come after the device decoders. The codec selector
         // hides the device decoders for surround formats, so FFmpeg decodes those.
         val renderersFactory = DefaultRenderersFactory(context)
@@ -278,9 +351,10 @@ class PlayerManager @Inject constructor(
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setMediaCodecSelector(SoftwareAudioDecoding.codecSelector)
         return ExoPlayer.Builder(context, renderersFactory)
-            .setLoadControl(loadControl)
+            .setLoadControl(cushionLoadControl)
             .build()
             .also { exoPlayer ->
+                loadControl = cushionLoadControl
                 exoPlayer.addListener(playerListener)
                 playbackPreferences?.let { applyQualityCap(exoPlayer, it.streamingQuality) }
                 player = exoPlayer
@@ -444,6 +518,11 @@ class PlayerManager @Inject constructor(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            val before = _state.value
+            Log.d(TAG, "State $playbackState, live=${before.isLive}, firstFrame=${before.hasFirstFrame}")
+            if (playbackState == Player.STATE_BUFFERING && before.isLive && before.hasFirstFrame) {
+                onLiveStall()
+            }
             _state.update {
                 it.copy(
                     isBuffering = playbackState == Player.STATE_BUFFERING ||
@@ -569,6 +648,7 @@ class PlayerManager @Inject constructor(
         val exoPlayer = player ?: return
         val generation = playbackGeneration
         val positionAtStart = exoPlayer.currentPosition
+        val bufferedAtStart = exoPlayer.bufferedPosition
         stallJob = applicationScope.launch(Dispatchers.Main.immediate) {
             delay(PlaybackTuning.STALL_TIMEOUT_MS)
             val current = player ?: return@launch
@@ -577,6 +657,8 @@ class PlayerManager @Inject constructor(
                 stillBuffering = current.playbackState == Player.STATE_BUFFERING,
                 positionAtStartMs = positionAtStart,
                 currentPositionMs = current.currentPosition,
+                bufferedAtStartMs = bufferedAtStart,
+                currentBufferedMs = current.bufferedPosition,
             )
             if (stalled) recoverFromStall()
         }
@@ -634,6 +716,7 @@ class PlayerManager @Inject constructor(
     }
 
     companion object {
+        private const val TAG = "PlayerManager"
         private const val MAX_RETRY_ATTEMPTS = PlaybackTuning.MAX_RETRY_ATTEMPTS
     }
 }

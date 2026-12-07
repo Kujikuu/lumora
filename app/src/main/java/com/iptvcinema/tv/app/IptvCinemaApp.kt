@@ -1,6 +1,8 @@
 package com.iptvcinema.tv.app
 
 import android.app.Application
+import android.content.ComponentCallbacks2
+import android.os.Looper
 import android.util.Log
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
@@ -11,6 +13,7 @@ import com.iptvcinema.tv.core.data.repository.AuthRepository
 import com.iptvcinema.tv.core.di.ApplicationScope
 import com.iptvcinema.tv.core.metadata.MetadataEnrichScheduler
 import com.iptvcinema.tv.core.network.StreamingDownloader
+import com.iptvcinema.tv.core.player.PlayerManager
 import com.iptvcinema.tv.core.sync.CloudSyncInitializer
 import com.iptvcinema.tv.core.tvhome.WatchNextSync
 import com.iptvcinema.tv.core.tvhome.HomeChannelsSync
@@ -42,6 +45,7 @@ class IptvCinemaApp : Application(), ImageLoaderFactory, Configuration.Provider 
     @Inject lateinit var firstFrameSignal: FirstFrameSignal
     @Inject lateinit var streamingDownloader: Lazy<StreamingDownloader>
     @Inject lateinit var metadataEnrichScheduler: Lazy<MetadataEnrichScheduler>
+    @Inject lateinit var playerManager: Lazy<PlayerManager>
 
     @Inject
     @field:ApplicationScope
@@ -54,6 +58,18 @@ class IptvCinemaApp : Application(), ImageLoaderFactory, Configuration.Provider 
     }
 
     override fun newImageLoader(): ImageLoader = imageLoader.get()
+
+    // Low-end TVs share about 1.5 GB between the app and the TV's own services. Giving memory
+    // back when asked keeps the low memory killer away from both.
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            playerManager.get().trimForBackground()
+        }
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            imageLoader.get().memoryCache?.clear()
+        }
+    }
 
     private fun startDeferredInit() {
         applicationScope.launch {
@@ -100,9 +116,13 @@ class IptvCinemaApp : Application(), ImageLoaderFactory, Configuration.Provider 
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             Log.e(TAG, "Uncaught exception on ${thread.name}", throwable)
-            if (throwable.isKnownNetworkTeardownFailure()) {
+            // A background thread can die quietly after a network teardown. The main thread
+            // cannot: its looper would be gone, the app would freeze and Android would kill it.
+            val isMainThread = thread === Looper.getMainLooper().thread
+            if (!isMainThread && throwable.isKnownNetworkTeardownFailure()) {
                 return@setDefaultUncaughtExceptionHandler
             }
+            CrashLogFile.write(this, thread, throwable)
             previousHandler?.uncaughtException(thread, throwable) ?: run {
                 android.os.Process.killProcess(android.os.Process.myPid())
                 exitProcess(10)

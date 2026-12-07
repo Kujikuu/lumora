@@ -62,4 +62,26 @@ class PlaybackRecoveryPolicyTest {
         assertFalse(PlaybackRecoveryPolicy.isStalled(stillBuffering = true, positionAtStartMs = 5_000, currentPositionMs = 7_000))
         assertFalse(PlaybackRecoveryPolicy.isStalled(stillBuffering = false, positionAtStartMs = 5_000, currentPositionMs = 5_000))
     }
+
+    @Test
+    fun isStalled_notWhileStillLoadingTheLiveCushion() {
+        assertFalse(
+            PlaybackRecoveryPolicy.isStalled(
+                stillBuffering = true,
+                positionAtStartMs = 0,
+                currentPositionMs = 0,
+                bufferedAtStartMs = 2_000,
+                currentBufferedMs = 9_000,
+            ),
+        )
+        assertTrue(
+            PlaybackRecoveryPolicy.isStalled(
+                stillBuffering = true,
+                positionAtStartMs = 0,
+                currentPositionMs = 0,
+                bufferedAtStartMs = 2_000,
+                currentBufferedMs = 2_000,
+            ),
+        )
+    }
 }
